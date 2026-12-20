@@ -105,7 +105,7 @@ If elevation binaries are absent, `TerrainService` returns nil and the app runs 
 
 ## Development Notes
 
-- Before changes likely to exceed 200 lines, plan first and propose to the user.
+- Before a change that alters public behavior, a persisted data format, or the design across multiple targets, present the approach to the user first. Mechanical changes (renames, migrations that follow an agreed pattern) proceed regardless of line count.
 - WeatherKit requires an active Apple Developer Program membership; tests must pass `CODE_SIGNING_ALLOWED=NO`.
 - Attribution for the bundled data sources is displayed in Settings → Data Sources & Credits. `WeatherAttributionBadge` shows the Apple Weather mark and legal link required on screens that display WeatherKit data.
 - Verify API license terms before adding or modifying external data sources.
