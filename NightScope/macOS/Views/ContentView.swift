@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 /// アプリ全体のルートとなる split view 画面。
 struct ContentView: View {
@@ -35,11 +36,10 @@ struct ContentView: View {
                 ideal: LayoutMacOS.sidebarIdealWidth,
                 max: LayoutMacOS.sidebarMaxWidth
             )
-            .navigationTitle("NightScope")
+            .navigationTitle(AppDisplayName.current)
         } detail: {
             DetailView(
                 viewModel: rootStore.detailViewModel,
-                starMapViewModel: rootStore.starMapViewModel,
                 observationModePreference: rootStore.observationModePreference
             )
         }
@@ -60,20 +60,55 @@ struct ContentView: View {
                 rootStore.appController.stopForegroundRefresh()
             }
         }
-        .focusedValue(\.selectedDate, selectedDateBinding)
-        .focusedValue(\.observationTimeZone, rootStore.detailViewModel.selectedTimeZone)
-        .focusedValue(\.refreshAction, {
+        // focusedValue はキーボードフォーカスがこのビュー内にあるときしか届かない。
+        // 詳細側をクリックした直後でもメニューが使えるよう、ウィンドウ単位で公開する。
+        .focusedSceneValue(\.selectedDate, selectedDateBinding)
+        .focusedSceneValue(\.observationTimeZone, rootStore.detailViewModel.selectedTimeZone)
+        .focusedSceneValue(\.refreshAction, {
             rootStore.appController.refreshExternalDataInBackground()
         })
-        .focusedValue(\.focusSearchAction, {
-            rootStore.appController.locationController.searchFocusTrigger += 1
-        })
-        .focusedValue(\.currentLocationAction, {
+        .focusedSceneValue(\.focusSearchAction, focusSearchField)
+        .focusedSceneValue(\.currentLocationAction, {
             rootStore.appController.locationController.requestCurrentLocation()
         })
-        .focusedValue(\.currentObservationDateProvider, {
+        .focusedSceneValue(\.currentObservationDateProvider, {
             rootStore.detailViewModel.currentObservationDate()
         })
+    }
+
+    private func focusSearchField() {
+        let locationController = rootStore.appController.locationController
+        guard columnVisibility == .detailOnly else {
+            locationController.searchFocusTrigger += 1
+            return
+        }
+        // サイドバーを畳んでいると検索欄が無いため、先に開いてからフォーカスを移す。
+        columnVisibility = .all
+        Task { @MainActor in
+            locationController.searchFocusTrigger += 1
+        }
+    }
+}
+
+// MARK: - Main Window
+
+/// メインウィンドウを前面に出す。ダッシュボードや月齢カレンダーから夜を開いたときに使う。
+@MainActor
+enum MainWindowActivator {
+    /// 既存のメインウィンドウがあれば前面に出し、無ければ開く。
+    /// - Note: WindowGroup への openWindow は毎回新しいウィンドウを作るため、既存のものを先に探す。
+    static func bringToFront(openWindow: OpenWindowAction) {
+        let mainWindow = NSApp.windows.first {
+            LunarCalendarWindowView.isMainWindow(identifier: $0.identifier?.rawValue)
+        }
+        guard let mainWindow else {
+            openWindow(id: LunarCalendarWindowView.mainWindowID)
+            return
+        }
+        if mainWindow.isMiniaturized {
+            mainWindow.deminiaturize(nil)
+        }
+        mainWindow.makeKeyAndOrderFront(nil)
     }
 }
 

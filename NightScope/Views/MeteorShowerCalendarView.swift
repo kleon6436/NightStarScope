@@ -127,7 +127,7 @@ private struct MeteorShowerCalendarContent: View {
             legendRow
         }
         .padding(.vertical, Spacing.xs)
-        .opaqueCardBackground(in: RoundedRectangle(cornerRadius: Layout.cardCornerRadius))
+        .cardSurface()
     }
 
     private var headerRow: some View {
@@ -148,13 +148,26 @@ private struct MeteorShowerCalendarContent: View {
         HStack(spacing: 0) {
             ForEach(0..<12, id: \.self) { i in
                 let w = CGFloat(Self.monthDays[i]) / CGFloat(Self.totalDays) * width
-                Text("\(i + 1)")
+                Text(verbatim: Self.monthLabels[i])
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .frame(width: w, alignment: .leading)
             }
         }
     }
+
+    /// 月見出し。頭文字で月を表す言語（英語の J F M…）はその記号を、
+    /// 数字で表す言語（日本語の 1月…）は幅を取らない数字だけを使う。
+    private static let monthLabels: [String] = {
+        let symbols = FormatterFactory.localeSymbols().veryShortStandaloneMonthSymbols ?? []
+        return (0..<12).map { index in
+            guard symbols.indices.contains(index),
+                  let first = symbols[index].first, !first.isNumber else {
+                return "\(index + 1)"
+            }
+            return symbols[index]
+        }
+    }()
 
     private var showerRowList: some View {
         ForEach(showers) { shower in
@@ -203,7 +216,7 @@ private struct MeteorShowerCalendarContent: View {
     }
 
     private func legendItem(color: Color, label: String) -> some View {
-        HStack(spacing: 3) {
+        HStack(spacing: Spacing.xxs) {
             Circle()
                 .fill(color)
                 .frame(width: 6, height: 6)
@@ -213,7 +226,7 @@ private struct MeteorShowerCalendarContent: View {
     }
 
     private var selectedDateLegendItem: some View {
-        HStack(spacing: 3) {
+        HStack(spacing: Spacing.xxs) {
             Rectangle()
                 .fill(Color.primary.opacity(0.4))
                 .frame(width: 1.5, height: 10)
@@ -247,45 +260,40 @@ private struct ShowerTimelineRow: View {
             .padding(.horizontal, Spacing.xs)
             .contentShape(Rectangle())
         .background(isHovered ? Color.primary.opacity(0.06) : Color.clear)
-        .hoverTooltipOrTapSheet(isHovered: $isHovered) {
-            hoverTooltip
+        .detailPopoverOrTapSheet(isHovered: $isHovered) {
+            detailPopover
         } sheet: {
             MeteorShowerDetailSheet(shower: shower)
         }
-        .zIndex(isHovered ? 10 : 0)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityDescription)
         .accessibilityAddTraits(.isButton)
     }
 
-    // MARK: Hover Tooltip
+    // MARK: Detail Popover (macOS)
 
-    private var hoverTooltip: some View {
+    private var detailPopover: some View {
         let peak  = dateLabel(month: shower.peakMonth,          day: shower.peakDay)
         let start = dateLabel(month: shower.activityStartMonth, day: shower.activityStartDay)
         let end   = dateLabel(month: shower.activityEndMonth,   day: shower.activityEndDay)
-        return VStack(alignment: .leading, spacing: 3) {
+        return VStack(alignment: .leading, spacing: Spacing.xxs) {
             Text(shower.localizedName)
-                .font(.caption.bold())
-            HStack(spacing: 4) {
+                .font(.headline)
+            HStack(spacing: Spacing.xxs) {
                 Image(systemName: "star.circle.fill")
                     .foregroundStyle(shower.intensity.color)
+                    .accessibilityHidden(true)
                 Text("極大: \(peak)")
             }
-            .font(.caption)
+            .font(.subheadline)
             Text("活動期間: \(start) 〜 \(end)")
-                .font(.caption2)
+                .font(.footnote)
                 .foregroundStyle(.secondary)
             Text("最大 約\(shower.zhr)/h")
-                .font(.caption2)
+                .font(.footnote)
                 .foregroundStyle(.secondary)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .cardSurface(cornerRadius: Layout.smallCornerRadius)
-        .shadow(color: .black.opacity(0.15), radius: 6, x: 0, y: 3)
-        .offset(y: rowHeight - 4)
-        .padding(.trailing, Spacing.xs)
+        .padding(Spacing.sm)
         .fixedSize()
     }
 
@@ -355,14 +363,16 @@ private struct ShowerTimelineRow: View {
     }
 
     private var peakRateLabel: some View {
+        // 強度の色はアイコンだけに使う。文字まで色付きにすると白いカードの上で読めない。
         HStack(spacing: 2) {
             Image(systemName: "star.fill")
                 .font(.system(size: starIconSize))
+                .foregroundStyle(shower.intensity.color)
             Text("最大 約\(shower.zhr)/h")
                 .font(.footnote)
+                .foregroundStyle(.secondary)
         }
         .lineLimit(1)
-        .foregroundStyle(shower.intensity.color.opacity(0.9))
     }
 
     // MARK: Canvas Drawing
@@ -476,20 +486,42 @@ private enum CalendarStyle {
 private struct MeteorShowerDetailSheet: View {
     let shower: MeteorShower
 
+    /// 中身の実寸。シートの高さをこれに合わせ、文字サイズが大きくても下の行が切れないようにする。
+    @State private var contentHeight: CGFloat = 0
+
     var body: some View {
+        // 画面より高くなる文字サイズではスクロールで読めるようにする。
+        ScrollView {
+            content
+                .padding(Spacing.sm)
+                .padding(.top, Spacing.xs)
+                .frame(maxWidth: .infinity)
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.size.height
+                } action: { newHeight in
+                    contentHeight = newHeight
+                }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .presentationDetents(contentHeight > 0 ? [.height(contentHeight)] : [.fraction(0.25)])
+        .presentationDragIndicator(.visible)
+    }
+
+    private var content: some View {
         let start = dateLabel(month: shower.activityStartMonth, day: shower.activityStartDay)
         let end   = dateLabel(month: shower.activityEndMonth,   day: shower.activityEndDay)
         let peak  = dateLabel(month: shower.peakMonth,          day: shower.peakDay)
 
-        VStack(spacing: 16) {
+        return VStack(spacing: Spacing.sm) {
             Text(shower.localizedName)
                 .font(.title2.bold())
-                .padding(.bottom, 8)
+                .multilineTextAlignment(.center)
 
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: Spacing.xs) {
+                HStack(spacing: Spacing.xxs) {
                     Image(systemName: "star.circle.fill")
                         .foregroundStyle(shower.intensity.color)
+                        .accessibilityHidden(true)
                     Text("極大: \(peak)")
                         .font(.headline)
                 }
@@ -503,8 +535,6 @@ private struct MeteorShowerDetailSheet: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .padding()
-        .presentationDetents([.fraction(0.25)])
     }
 
     private func dateLabel(month: Int, day: Int) -> String {

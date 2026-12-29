@@ -5,9 +5,6 @@ extension StarMapCanvasView {
 
     // 毎フレーム生成しないよう、描画で使う固定色を保持する。
     static let constellationLineColor = Color(red: 0.4, green: 0.6, blue: 0.9).opacity(0.35)
-    static let constellationLabelColor = Color(red: 0.6, green: 0.8, blue: 1.0).opacity(0.52)
-    private static let starLabelColor = Color.white.opacity(0.65)
-    private static let crosshairColor = Color.white.opacity(0.5)
     private static let moonShadowColor = Color(white: 0.35).opacity(0.35)
     private static let moonLitColor = Color.white.opacity(0.9)
     private static let galacticCenterHaloColor = Color(red: 0.6, green: 0.4, blue: 1.0).opacity(0.25)
@@ -100,27 +97,39 @@ extension StarMapCanvasView {
         }
     }
 
-    func drawStarLabel(ctx: GraphicsContext, at point: CGPoint, name: String) {
+    /// ラベルは天体の右へ左端をそろえて置く。中央ぞろえだと長い名前ほど天体に被る。
+    func drawStarLabel(ctx: GraphicsContext, at point: CGPoint, name: String,
+                       fontSize: CGFloat, tone: StarMapLabelTone) {
         ctx.draw(
             Text(name)
-                .font(.system(size: 10))
-                .foregroundColor(Self.starLabelColor),
-            at: CGPoint(x: point.x + 7, y: point.y + 5))
+                .font(.system(size: fontSize - StarMapLayout.secondaryLabelFontSizeReduction))
+                .foregroundColor(tone.starLabelColor),
+            at: CGPoint(x: point.x + StarMapLayout.labelGap + 2, y: point.y + 5),
+            anchor: .leading)
     }
 
-    func drawCrosshair(ctx: GraphicsContext, cx: Double, cy: Double) {
+    /// 選択中の天体を囲むリング。暗い縁取りを重ね、明るい空や月の上でも見分けられるようにする。
+    func drawSelectionRing(ctx: GraphicsContext, at point: CGPoint) {
+        let radius = StarMapLayout.selectionRingRadius
+        let ring = Circle().path(in: CGRect(x: point.x - radius, y: point.y - radius,
+                                            width: radius * 2, height: radius * 2))
+        ctx.stroke(ring, with: .color(StarMapPalette.selectionRingOutline), lineWidth: 4)
+        ctx.stroke(ring, with: .color(StarMapPalette.selectionRing), lineWidth: 2)
+    }
+
+    func drawCrosshair(ctx: GraphicsContext, cx: Double, cy: Double, tone: StarMapLabelTone = .night) {
         let r: Double = 12
         var path = Path()
         path.move(to: CGPoint(x: cx - r, y: cy))
         path.addLine(to: CGPoint(x: cx + r, y: cy))
         path.move(to: CGPoint(x: cx, y: cy - r))
         path.addLine(to: CGPoint(x: cx, y: cy + r))
-        ctx.stroke(path, with: .color(Self.crosshairColor), lineWidth: 1)
+        ctx.stroke(path, with: .color(tone.crosshairColor), lineWidth: 1)
         let circleR: Double = 5
         ctx.stroke(
             Circle().path(in: CGRect(x: cx - circleR, y: cy - circleR,
                                      width: circleR * 2, height: circleR * 2)),
-            with: .color(Self.crosshairColor), lineWidth: 1)
+            with: .color(tone.crosshairColor), lineWidth: 1)
     }
 
     /// 月を描く。`brightLimbScreenAngle`（画面座標で輝面が向く角度, rad）が nil の場合は
@@ -215,7 +224,8 @@ extension StarMapCanvasView {
         }
     }
 
-    func drawPlanet(ctx: GraphicsContext, at point: CGPoint, planet: PlanetPosition) {
+    func drawPlanet(ctx: GraphicsContext, at point: CGPoint, planet: PlanetPosition,
+                    fontSize: CGFloat, tone: StarMapLabelTone) {
         let color = planetColor(name: planet.name)
         // magnitude → radius (bigger = brighter)
         let mag    = max(-5.5, min(3.0, planet.magnitude))
@@ -238,14 +248,16 @@ extension StarMapCanvasView {
         // Label
         ctx.draw(
             Text(planet.localizedName)
-                .font(.system(size: 11))
-                .foregroundColor(color.opacity(0.75)),
-            at: CGPoint(x: point.x + radius + 5, y: point.y + 4))
+                .font(.system(size: fontSize))
+                .foregroundColor(tone.planetLabelColor(base: color)),
+            at: CGPoint(x: point.x + radius + StarMapLayout.labelGap, y: point.y + 4),
+            anchor: .leading)
     }
 
     // MARK: Meteor Shower Radiant
 
-    func drawMeteorShowerRadiant(ctx: GraphicsContext, at point: CGPoint, shower: MeteorShower) {
+    func drawMeteorShowerRadiant(ctx: GraphicsContext, at point: CGPoint, shower: MeteorShower,
+                                 fontSize: CGFloat) {
         let color = StarMapPalette.meteorAccent
         let radius: CGFloat = 10
         // 放射アイコン（円 + 矢印風の短線）
@@ -270,9 +282,11 @@ extension StarMapCanvasView {
         // ラベル
         ctx.draw(
             Text(shower.localizedName)
-                .font(.system(size: 10, weight: .medium))
+                .font(.system(size: fontSize - StarMapLayout.secondaryLabelFontSizeReduction, weight: .medium))
                 .foregroundColor(color.opacity(0.85)),
-            at: CGPoint(x: point.x + radius + 4, y: point.y + 4))
+            // 放射線の先端（radius + 7）より外へ置く。
+            at: CGPoint(x: point.x + radius + 7 + StarMapLayout.labelGap, y: point.y + 4),
+            anchor: .leading)
     }
 
     // MARK: - Gnomonic Milky Way Band

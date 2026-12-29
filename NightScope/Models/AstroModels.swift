@@ -152,7 +152,10 @@ struct NightSummary {
 
     var moonPhaseName: String { MoonPhase.name(phase: moonPhaseAtMidnight) }
 
-    var moonPhaseIcon: String { MoonPhase.icon(phase: moonPhaseAtMidnight) }
+    /// 南半球では月の欠ける向きが逆に見えるため、観測地の半球に合わせる。
+    var moonPhaseIcon: String {
+        MoonPhase.icon(phase: moonPhaseAtMidnight, isSouthernHemisphere: location.latitude < 0)
+    }
 
     var moonIllumination: Double { MoonPhase.illumination(phase: moonPhaseAtMidnight) }
 
@@ -189,7 +192,7 @@ struct NightSummary {
         guard hasDarkEvents,
               hasUsableWeatherData(nighttimeHours: nighttimeHours, referenceDate: referenceDate) else { return nil }
         if let w = weatherAwareObservableWindow(nighttimeHours: nighttimeHours, referenceDate: referenceDate) {
-            return "\(w.start.nightTimeString(timeZone: timeZone)) 〜 \(w.end.nightTimeString(timeZone: timeZone))"
+            return DateFormatters.nightTimeRangeString(from: w.start, to: w.end, timeZone: timeZone)
         }
         // 観測可能ウィンドウなし — 月フィルタなしで再チェックし原因を判定
         let weatherOnlyClearEvents = weatherFilteredDarkEvents(
@@ -463,7 +466,7 @@ struct NightSummary {
     /// 暗い観測時間帯の範囲文字列（例: "21:00 〜 03:30"）
     var darkRangeText: String {
         if let eStart = eveningDarkStart, let mEnd = morningDarkEnd {
-            return "\(eStart.nightTimeString(timeZone: timeZone)) 〜 \(mEnd.nightTimeString(timeZone: timeZone))"
+            return DateFormatters.nightTimeRangeString(from: eStart, to: mEnd, timeZone: timeZone)
         } else if let eStart = eveningDarkStart {
             return L10n.format("%@ 〜 翌朝", eStart.nightTimeString(timeZone: timeZone))
         } else if let mEnd = morningDarkEnd {

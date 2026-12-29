@@ -113,7 +113,7 @@ struct LunarPhaseEventList: View {
                     .font(.footnote.monospacedDigit())
                 } icon: {
                     Image(systemName: event.kind.icon)
-                        .foregroundStyle(.yellow)
+                        .foregroundStyle(Color.celestialAccent)
                 }
             }
         }
@@ -128,7 +128,12 @@ private struct LunarCalendarGrid: View {
     private var weekdayLabels: [CalendarView.WeekdayHeaderItem] {
         var calendar = Calendar(identifier: .gregorian)
         calendar.locale = .autoupdatingCurrent
-        return CalendarView.makeWeekdayHeaderItems(from: calendar.veryShortStandaloneWeekdaySymbols)
+        return CalendarView.makeWeekdayHeaderItems(
+            from: WeekLayout.orderedWeekdaySymbols(
+                calendar.veryShortStandaloneWeekdaySymbols,
+                firstWeekday: viewModel.firstWeekday
+            )
+        )
     }
 
     private let columns = Array(repeating: GridItem(.flexible(), spacing: Spacing.xxs), count: 7)
@@ -207,7 +212,7 @@ struct LunarCalendarDayCell: View {
                 if let event = day.principalEvent {
                     Image(systemName: event.kind.icon)
                         .font(.caption2)
-                        .foregroundStyle(Color.yellow)
+                        .foregroundStyle(Color.celestialAccent)
                 }
             }
             .foregroundStyle(Color.primary)
@@ -271,7 +276,7 @@ private struct LunarCalendarLegend: View {
             .labelStyle(LegendLabelStyle(tint: .indigo))
         ForEach(PrincipalMoonPhase.allCases, id: \.self) { kind in
             Label(kind.name, systemImage: kind.icon)
-                .labelStyle(LegendLabelStyle(tint: .yellow))
+                .labelStyle(LegendLabelStyle(tint: .celestialAccent))
         }
     }
 }

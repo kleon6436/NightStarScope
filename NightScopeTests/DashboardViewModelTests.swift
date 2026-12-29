@@ -339,6 +339,38 @@ final class DashboardViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.bestLocationID(for: date.addingTimeInterval(21_600)), favorites[1].id)
     }
 
+    /// 天気を取得できなかった地点の見込み値は、天気のある地点より高くても最良にしない。
+    func test_bestLocationID_ignoresLocationsWithoutWeatherWhenOthersHaveWeather() async {
+        let favorites = [makeFavorite(name: "Alpha"), makeFavorite(name: "Beta")]
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        var matrix = makeMatrix(
+            favorites: favorites,
+            dates: [date],
+            scores: [favorites[0].id: [74], favorites[1].id: [40]]
+        )
+        let weatherlessCell = ComparisonCell(
+            locationID: favorites[0].id,
+            date: date,
+            index: StarGazingIndex(
+                score: 74,
+                milkyWayScore: 0,
+                constellationScore: 0,
+                weatherScore: 0,
+                lightPollutionScore: 0,
+                hasWeatherData: false,
+                hasLightPollutionData: true
+            ),
+            loadState: .loaded
+        )
+        matrix.cellsByID[weatherlessCell.id] = weatherlessCell
+        matrix.weatherFailedLocationIDs = [favorites[0].id]
+        let controller = StubComparisonController(matrix: matrix)
+        let viewModel = DashboardViewModel(comparisonController: controller, favoriteStore: InMemoryFavoriteStore(favorites: favorites))
+        await viewModel.refresh(referenceDate: date)
+
+        XCTAssertEqual(viewModel.bestLocationID(for: date), favorites[1].id)
+    }
+
     func test_bestLocationID_returnsNilWhenAllScoresNil() async {
         let favorites = [makeFavorite(name: "Alpha"), makeFavorite(name: "Beta")]
         let date = Date(timeIntervalSince1970: 1_700_000_000)
@@ -381,6 +413,19 @@ final class DashboardViewModelTests: XCTestCase {
         await viewModel.refresh(referenceDate: date)
 
         XCTAssertNil(viewModel.lastError)
+        XCTAssertEqual(viewModel.partialWeatherFailureNotice, L10n.tr("一部の地点の天気を取得できませんでした"))
+    }
+
+    func test_refresh_whenNoWeatherFailed_hasNoPartialFailureNotice() async {
+        let favorites = [makeFavorite(name: "Alpha"), makeFavorite(name: "Beta")]
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        let matrix = makeMatrix(favorites: favorites, dates: [date], scores: [:])
+        let controller = StubComparisonController(matrix: matrix)
+        let viewModel = DashboardViewModel(comparisonController: controller, favoriteStore: InMemoryFavoriteStore(favorites: favorites))
+
+        await viewModel.refresh(referenceDate: date)
+
+        XCTAssertNil(viewModel.partialWeatherFailureNotice)
     }
 
     /// セル選択では、列の日付（端末タイムゾーンの 0 時）ではなく地点の夜の日付を渡す。

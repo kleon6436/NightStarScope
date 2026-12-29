@@ -10,6 +10,8 @@ struct NightScopeCommands: Commands {
     @FocusedValue(\.focusSearchAction) private var focusSearchAction: (() -> Void)?
     @FocusedValue(\.currentLocationAction) private var currentLocationAction: (() -> Void)?
     @FocusedValue(\.currentObservationDateProvider) private var currentObservationDateProvider: (() -> Date)?
+    @FocusedValue(\.showStarMapAction) private var showStarMapAction: (() -> Void)?
+    @Bindable var observationModePreference: ObservationModePreference
     @Environment(\.openWindow) private var openWindow
 
     private var observationCalendar: Calendar {
@@ -18,18 +20,34 @@ struct NightScopeCommands: Commands {
 
     var body: some Commands {
         CommandGroup(replacing: .appInfo) {
-            Button("NightScope について") {
+            Button(L10n.format("%@ について", AppDisplayName.current)) {
                 NSApp.orderFrontStandardAboutPanel(nil)
             }
         }
 
         CommandGroup(after: .sidebar) {
+            // ツールバーの項目は幅が足りないと畳まれるため、同じ操作をメニューからも行えるようにする。
+            Button(L10n.tr("星空マップを表示")) {
+                showStarMapAction?()
+            }
+            .keyboardShortcut("s", modifiers: [.command, .shift])
+            .disabled(showStarMapAction == nil)
+
+            Picker(L10n.tr("観測モード"), selection: $observationModePreference.mode) {
+                ForEach(ObservationMode.allCases) { mode in
+                    Text(L10n.tr(mode.titleKey)).tag(mode)
+                }
+            }
+
+            Divider()
+
+            // ⌘←/→ は文字入力中の行頭・行末移動と衝突するため、日付の移動には ⌘[ / ⌘] を使う。
             Button("前日") {
                 if let date = selectedDate {
                     selectedDate = observationCalendar.date(byAdding: .day, value: -1, to: date)
                 }
             }
-            .keyboardShortcut(.leftArrow, modifiers: .command)
+            .keyboardShortcut("[", modifiers: .command)
             .disabled(selectedDate == nil)
 
             Button("翌日") {
@@ -37,7 +55,7 @@ struct NightScopeCommands: Commands {
                     selectedDate = observationCalendar.date(byAdding: .day, value: 1, to: date)
                 }
             }
-            .keyboardShortcut(.rightArrow, modifiers: .command)
+            .keyboardShortcut("]", modifiers: .command)
             .disabled(selectedDate == nil)
 
             Divider()
@@ -47,7 +65,7 @@ struct NightScopeCommands: Commands {
                     selectedDate = observationCalendar.date(byAdding: .month, value: -1, to: date)
                 }
             }
-            .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
+            .keyboardShortcut("[", modifiers: [.command, .option])
             .disabled(selectedDate == nil)
 
             Button("次の月") {
@@ -55,7 +73,7 @@ struct NightScopeCommands: Commands {
                     selectedDate = observationCalendar.date(byAdding: .month, value: 1, to: date)
                 }
             }
-            .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
+            .keyboardShortcut("]", modifiers: [.command, .option])
             .disabled(selectedDate == nil)
 
             Divider()
@@ -94,7 +112,7 @@ struct NightScopeCommands: Commands {
 
         CommandGroup(after: .windowList) {
             Button(L10n.tr("複数地点ダッシュボード")) {
-                openWindow(id: "dashboard")
+                openWindow(id: DashboardWindowView.windowID)
             }
             .keyboardShortcut("d", modifiers: [.command, .shift])
 
@@ -137,7 +155,8 @@ struct NightScopeApp: App {
         )
         self.dashboardSceneDependencies = DashboardSceneDependencies(
             appController: appController,
-            dashboardCommandBridge: dashboardCommandBridge
+            dashboardCommandBridge: dashboardCommandBridge,
+            observationModePreference: observationModePreference
         )
     }
 
@@ -149,20 +168,47 @@ struct NightScopeApp: App {
                 .environment(weatherAttributionService)
         }
         .windowToolbarStyle(.unified(showsTitle: false))
+        .defaultSize(width: LayoutMacOS.windowDefaultWidth, height: LayoutMacOS.windowDefaultHeight)
+        .windowResizability(.contentMinSize)
         .commands {
             CommandGroup(replacing: .newItem) {}
-            NightScopeCommands()
+            NightScopeCommands(observationModePreference: observationModePreference)
         }
 
-        WindowGroup(id: "dashboard") {
+        // WindowGroup だと openWindow のたびに新しいウィンドウが増えるため、単一の Window にする。
+        Window(L10n.tr("複数地点ダッシュボード"), id: DashboardWindowView.windowID) {
             DashboardWindowView(dependencies: dashboardSceneDependencies)
                 .environment(weatherAttributionService)
         }
         .windowToolbarStyle(.unified(showsTitle: true))
+        .defaultSize(width: LayoutMacOS.dashboardDefaultWidth, height: LayoutMacOS.dashboardDefaultHeight)
+        .windowResizability(.contentMinSize)
+        // メニュー項目は NightScopeCommands で 1 つだけ（⌘⇧D）置き、自動で追加される項目は出さない。
+        .commandsRemoved()
+        .defaultLaunchBehavior(.suppressed)
+
+        Window(L10n.tr("星空マップ"), id: StarMapWindowView.windowID) {
+            StarMapWindowView(viewModel: rootDependencies.starMapViewModel)
+        }
+        .defaultSize(
+            width: LayoutMacOS.starMapWindowDefaultWidth,
+            height: LayoutMacOS.starMapWindowDefaultHeight
+        )
+        .windowResizability(.contentMinSize)
+        // メニュー項目は NightScopeCommands の「星空マップを表示」（⌘⇧S）だけにする。
+        .commandsRemoved()
+        .defaultLaunchBehavior(.suppressed)
+        // 開いたまま終了しても、次回の起動時に星空マップだけが先に開かないようにする。
+        .restorationBehavior(.disabled)
 
         Window(L10n.tr("月齢カレンダー"), id: LunarCalendarWindowView.windowID) {
             LunarCalendarWindowView(viewModel: rootDependencies.lunarCalendarViewModel)
         }
+        .defaultSize(
+            width: LayoutMacOS.lunarCalendarDefaultWidth,
+            height: LayoutMacOS.lunarCalendarDefaultHeight
+        )
+        .windowResizability(.contentMinSize)
         // メニュー項目は NightScopeCommands で 1 つだけ（⌘⇧M）置き、自動で追加される項目は出さない。
         .commandsRemoved()
         .defaultLaunchBehavior(.suppressed)

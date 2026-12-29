@@ -47,7 +47,8 @@ private struct PlanetVisibilityContent: View {
             }
         }
         .task(id: taskID) {
-            isLoading = true
+            // 計算は一瞬で終わるため、日付や地点を変えるたびにスピナーへ差し替えるとカードが点滅する。
+            // スピナーは初回だけにして、再計算中は前の結果を出したままにする。
             // Sendable 境界を越えるため値をローカルにコピー
             let capturedDate     = selectedDate
             let capturedLocation = location
@@ -61,7 +62,7 @@ private struct PlanetVisibilityContent: View {
             }.value
             // .task(id:) の取り消しは detached タスクへ伝わらないため、
             // 入力が変わった後に古い結果で上書きしないよう確認する。
-            // 取り消された場合は次の実行が isLoading を管理する。
+            // 取り消された場合は次の実行が結果を入れる。
             guard !Task.isCancelled else { return }
             summaries = result
             isLoading = false
@@ -98,8 +99,11 @@ private struct PlanetVisibilityContent: View {
 
     private var planetsCard: some View {
         VStack(spacing: 0) {
+            PlanetColumnHeader()
+            Divider()
+                .padding(.horizontal, Spacing.xs)
             ForEach(summaries) { summary in
-                PlanetRow(summary: summary, timeZone: timeZone)
+                PlanetRow(summary: summary, timeZone: timeZone, isTonight: isTonight)
                     .frame(minHeight: rowHeight)
                 if summary.id != summaries.last?.id {
                     Divider()
@@ -109,7 +113,7 @@ private struct PlanetVisibilityContent: View {
             }
         }
         .padding(.vertical, Spacing.xs)
-        .opaqueCardBackground(in: RoundedRectangle(cornerRadius: Layout.cardCornerRadius))
+        .cardSurface()
     }
 
     private var loadingCard: some View {
@@ -119,7 +123,7 @@ private struct PlanetVisibilityContent: View {
             Spacer()
         }
         .frame(height: rowHeight * 5 + Spacing.xs * 2)
-        .opaqueCardBackground(in: RoundedRectangle(cornerRadius: Layout.cardCornerRadius))
+        .cardSurface()
     }
 
     // MARK: - Helpers
@@ -134,11 +138,59 @@ private struct PlanetVisibilityContent: View {
     }
 }
 
+// MARK: - PlanetColumnHeader
+
+/// 出・南中・没・高度の列見出し。行の記号（↑ ▲ ↓）の意味もここで示す。
+private struct PlanetColumnHeader: View {
+    @ScaledMetric(relativeTo: .subheadline) private var timeWidth: CGFloat = PlanetStyle.timeWidth
+    @ScaledMetric(relativeTo: .subheadline) private var altWidth: CGFloat = PlanetStyle.altWidth
+
+    var body: some View {
+        // 行が 2 段組みになる文字サイズでは列がそろわないため、記号の凡例として 1 行に並べる。
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: Spacing.xs) {
+                Spacer()
+                timeHeading(symbol: PlanetStyle.riseSymbol, title: "出")
+                timeHeading(symbol: PlanetStyle.transitSymbol, title: "南中")
+                timeHeading(symbol: PlanetStyle.setSymbol, title: "没")
+                Text(L10n.tr("最大高度"))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .frame(width: altWidth, alignment: .trailing)
+            }
+            HStack(spacing: Spacing.xs) {
+                heading(symbol: PlanetStyle.riseSymbol, title: "出")
+                heading(symbol: PlanetStyle.transitSymbol, title: "南中")
+                heading(symbol: PlanetStyle.setSymbol, title: "没")
+                Spacer(minLength: 0)
+            }
+        }
+        .font(.caption2)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, Spacing.xs)
+        .padding(.bottom, Spacing.xxs)
+        // 各行の読み上げに項目名が入っているため、見出しは読み上げない。
+        .accessibilityHidden(true)
+    }
+
+    private func timeHeading(symbol: String, title: String) -> some View {
+        heading(symbol: symbol, title: title)
+            .frame(width: timeWidth, alignment: .leading)
+    }
+
+    private func heading(symbol: String, title: String) -> some View {
+        Text(verbatim: "\(symbol) \(L10n.tr(title))")
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+    }
+}
+
 // MARK: - PlanetRow
 
 private struct PlanetRow: View {
     let summary: PlanetNightSummary
     let timeZone: TimeZone
+    let isTonight: Bool
 
     @State private var isHovered = false
     @ScaledMetric(relativeTo: .callout) private var nameWidth: CGFloat = PlanetStyle.nameWidth
@@ -169,15 +221,13 @@ private struct PlanetRow: View {
             .padding(.vertical, Spacing.xxs)
         }
         .padding(.horizontal, Spacing.xs)
-        .opacity(summary.isVisibleTonight ? 1 : 0.4)
         .contentShape(Rectangle())
         .background(isHovered ? Color.primary.opacity(0.06) : Color.clear)
-        .hoverTooltipOrTapSheet(isHovered: $isHovered) {
-            hoverTooltip
+        .detailPopoverOrTapSheet(isHovered: $isHovered) {
+            detailPopover
         } sheet: {
             PlanetDetailSheet(summary: summary, timeZone: timeZone)
         }
-        .zIndex(isHovered ? 10 : 0)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityDescription)
         .accessibilityAddTraits(.isButton)
@@ -190,18 +240,31 @@ private struct PlanetRow: View {
             Image(systemName: summary.observationDifficulty.systemImage)
                 .font(.system(size: difficultyIconSize))
                 .foregroundStyle(summary.observationDifficulty.color)
+                .opacity(summary.isVisibleTonight ? 1 : PlanetStyle.hiddenPlanetIconOpacity)
             Text(summary.localizedName)
                 .font(.callout)
-                .frame(width: nameWidth, alignment: .leading)
+                .foregroundStyle(summary.isVisibleTonight ? .primary : .secondary)
                 .lineLimit(1)
+                // 幅を固定すると "Mercury" のような長い名前が省略されるため、最小幅だけ決めて列をそろえる。
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(minWidth: nameWidth, alignment: .leading)
         }
     }
 
+    /// 今夜見えない惑星は、薄く描くだけでなく文言でも伝える（色の濃淡だけに頼らない）。
     @ViewBuilder
     private var timeEntries: some View {
-        timeEntry(symbol: "↑", date: summary.riseTime)
-        timeEntry(symbol: "▲", date: summary.transitTime)
-        timeEntry(symbol: "↓", date: summary.setTime)
+        if summary.isVisibleTonight {
+            timeEntry(symbol: PlanetStyle.riseSymbol, date: summary.riseTime)
+            timeEntry(symbol: PlanetStyle.transitSymbol, date: summary.transitTime)
+            timeEntry(symbol: PlanetStyle.setSymbol, date: summary.setTime)
+        } else {
+            Text(notVisibleText)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
     }
 
     private var altitudeText: some View {
@@ -224,42 +287,43 @@ private struct PlanetRow: View {
         .frame(width: timeWidth, alignment: .leading)
     }
 
-    // MARK: Hover Tooltip (macOS)
+    // MARK: Detail Popover (macOS)
 
-    private var hoverTooltip: some View {
-        VStack(alignment: .leading, spacing: 3) {
+    private var detailPopover: some View {
+        VStack(alignment: .leading, spacing: Spacing.xxs) {
             Text(summary.localizedName)
-                .font(.caption.bold())
-            HStack(spacing: 4) {
+                .font(.headline)
+            HStack(spacing: Spacing.xxs) {
                 Image(systemName: "circle.fill")
-                    .font(.system(size: 6))
+                    .imageScale(.small)
                     .foregroundStyle(iconColor)
+                    .accessibilityHidden(true)
                 Text(L10n.format("等級 %.1f", summary.magnitude))
             }
-            .font(.caption)
-            HStack(spacing: 4) {
+            .font(.subheadline)
+            HStack(spacing: Spacing.xxs) {
                 Image(systemName: summary.observationDifficulty.systemImage)
                     .foregroundStyle(summary.observationDifficulty.color)
+                    .accessibilityHidden(true)
                 Text(summary.observationDifficulty.localizedLabel)
             }
-            .font(.caption)
+            .font(.subheadline)
             Text(L10n.format("最大高度 %.1f°", summary.peakAltitude))
-                .font(.caption2)
+                .font(.footnote)
                 .foregroundStyle(.secondary)
             Text(summary.transitAzimuthLabel())
-                .font(.caption2)
+                .font(.footnote)
                 .foregroundStyle(.secondary)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .cardSurface(cornerRadius: Layout.smallCornerRadius)
-        .shadow(color: .black.opacity(0.15), radius: 6, x: 0, y: 3)
-        .offset(y: PlanetStyle.rowHeight - 4)
-        .padding(.trailing, Spacing.xs)
+        .padding(Spacing.sm)
         .fixedSize()
     }
 
     // MARK: Helpers
+
+    private var notVisibleText: String {
+        L10n.tr(isTonight ? "今夜は見えません" : "この夜は見えません")
+    }
 
     private var iconColor: Color {
         switch summary.name {
@@ -280,9 +344,11 @@ private struct PlanetRow: View {
         let rise    = summary.riseTime?.nightTimeString(timeZone: timeZone)    ?? Placeholder.dash
         let transit = summary.transitTime?.nightTimeString(timeZone: timeZone) ?? Placeholder.dash
         let set     = summary.setTime?.nightTimeString(timeZone: timeZone)     ?? Placeholder.dash
-        let alt     = String(format: "%.1f", summary.peakAltitude)
-        return L10n.format("%@、出 %@、南中 %@、没 %@、最大高度 %@度",
-                           summary.localizedName, rise, transit, set, alt)
+        let alt     = L10n.number(summary.peakAltitude, fractionDigits: 1)
+        let description = L10n.format("%@、出 %@、南中 %@、没 %@、最大高度 %@度",
+                                      summary.localizedName, rise, transit, set, alt)
+        guard !summary.isVisibleTonight else { return description }
+        return description + L10n.tr("list.separator") + notVisibleText
     }
 }
 
@@ -294,14 +360,14 @@ private struct PlanetDetailSheet: View {
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
-            VStack(spacing: 16) {
+            VStack(spacing: Spacing.sm) {
                 Text(summary.localizedName)
                     .font(.title2.bold())
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
-                    .padding(.bottom, 8)
+                    .padding(.bottom, Spacing.xs)
 
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: Spacing.xs + Spacing.xxs) {
                     infoRow(
                         label: "出",
                         value: summary.riseTime?.nightTimeString(timeZone: timeZone) ?? Placeholder.dash
@@ -318,7 +384,7 @@ private struct PlanetDetailSheet: View {
                     )
                     infoRow(label: "没 方位", value: summary.setAzimuthLabel())
                     infoRow(label: "最大高度", value: DisplayFormat.degrees(summary.peakAltitude))
-                    infoRow(label: "等級",    value: String(format: "%.1f",   summary.magnitude))
+                    infoRow(label: "等級",    value: L10n.number(summary.magnitude, fractionDigits: 1))
                     infoRow(label: "観測難易度", value: summary.observationDifficulty.localizedLabel)
                 }
 
@@ -350,15 +416,20 @@ private struct PlanetDetailSheet: View {
         }
         .chartYScale(domain: .automatic(includesZero: true))
         .chartXAxis {
-            AxisMarks(values: .stride(by: .hour, count: 3)) { _ in
+            AxisMarks(values: .stride(by: .hour, count: 3)) { value in
                 AxisGridLine()
-                AxisValueLabel(format: .dateTime.hour(.defaultDigits(amPM: .omitted)))
+                // 12 時間制の地域設定でも、同じシートの出・南中・没と同じ 24 時間表記にそろえる。
+                AxisValueLabel {
+                    if let date = value.as(Date.self) {
+                        Text(verbatim: date.nightTimeString(timeZone: timeZone))
+                    }
+                }
             }
         }
         // 観測地タイムゾーンを適用して、rise/transit/set 時刻と一致させる
         .environment(\.timeZone, timeZone)
-        .frame(height: 140)
-        .padding(.top, 8)
+        .frame(height: PlanetStyle.chartHeight)
+        .padding(.top, Spacing.xs)
     }
 #endif
 
@@ -395,6 +466,11 @@ private enum PlanetStyle {
     static let timeWidth: CGFloat = 60
     static let altWidth:  CGFloat = 52
     static let difficultyIconSize: CGFloat = 11
+    static let chartHeight: CGFloat = 140
+    static let hiddenPlanetIconOpacity: Double = 0.5
+    static let riseSymbol = "↑"
+    static let transitSymbol = "▲"
+    static let setSymbol = "↓"
     /// 2 段組みでも出・南中・没の時刻が 1 行に収まる上限の文字サイズ。
     static let maximumTypeSize: DynamicTypeSize = .accessibility2
 }

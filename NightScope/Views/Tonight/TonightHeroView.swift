@@ -10,6 +10,12 @@ struct TonightHeroView: View {
     /// 88pt は固定値だが、Dynamic Type には追従させる。
     @ScaledMetric(relativeTo: .largeTitle) private var scoreFontSize: CGFloat = Metrics.scoreFontSize
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
+    /// 補足の文字は少し沈めるが、「コントラストを上げる」が有効なら不透明の白にする。
+    private var secondaryTextColor: Color {
+        colorSchemeContrast == .increased ? Metrics.primaryTextColor : Metrics.secondaryTextColor
+    }
 
     /// アクセシビリティ文字サイズでは、点数と評価チップを横に並べると評価が省略されるため縦に積む。
     private var isAccessibilitySize: Bool { dynamicTypeSize.isAccessibilitySize }
@@ -29,7 +35,7 @@ struct TonightHeroView: View {
 
             Text(verdict.reason)
                 .font(.subheadline)
-                .foregroundStyle(Metrics.secondaryTextColor)
+                .foregroundStyle(secondaryTextColor)
                 .lineLimit(textLineLimit)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -73,7 +79,7 @@ struct TonightHeroView: View {
     private var maxScoreText: some View {
         Text("/ 100")
             .font(.title3)
-            .foregroundStyle(Metrics.secondaryTextColor)
+            .foregroundStyle(secondaryTextColor)
     }
 
     @ViewBuilder
@@ -112,15 +118,17 @@ struct TonightHeroView: View {
     // MARK: - Accessibility
 
     private var accessibilityLabel: String {
+        // 画面に出ている理由（天気・月）も読み上げる。句点は言語ごとの区切りを使う。
+        let separator = L10n.tr("reason.separator")
         guard let index else {
-            return "\(verdict.headline)。\(verdict.reason)"
+            return verdict.headline + separator + verdict.reason
         }
         return L10n.format(
             "星空指数 %d点、%@。%@",
             index.score,
             index.label,
             verdict.headline
-        )
+        ) + separator + verdict.reason
     }
 
     private enum Metrics {

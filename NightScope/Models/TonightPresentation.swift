@@ -95,27 +95,30 @@ struct NightVerdictPresentation {
 
 // MARK: - Night Timeline
 
-/// 18:00〜翌 06:00 を 0.0〜1.0 の比率に写像する、夜間タイムライン描画用モデル。
+/// その夜の日没〜日の出を 0.0〜1.0 の比率に写像する、夜間タイムライン描画用モデル。
 /// - Note: 比率はすべて軸の左端を 0.0、右端を 1.0 とする。
 struct NightTimelineModel {
-    /// 軸の左端（既定: summary.date の 18:00）。
+    /// 軸の左端。日没を含む正時（日没が取れない夜は summary.date の 18:00）。
     let axisStart: Date
-    /// 軸の右端（既定: 翌日の 06:00）。
+    /// 軸の右端。日の出を含む次の正時（日の出が取れない夜は翌日の 06:00）。
     let axisEnd: Date
 
-    /// 3 時間刻みの目盛り（既定では 18:00 / 21:00 / 00:00 / 03:00 / 06:00 の 5 点）。
-    /// 描画中に何度も参照されるため生成時に 1 回だけ組み立てる。
+    /// 時計の切りのよい時刻に置く目盛り（18:00〜06:00 の夜なら 18:00 / 21:00 / 00:00 / 03:00 / 06:00）。
+    /// 夜の長さに応じて 1〜6 時間刻みになる。描画中に何度も参照されるため生成時に 1 回だけ組み立てる。
     let tickLabels: [(fraction: Double, text: String)]
 
     private let summary: NightSummary
     private let nighttimeHours: [HourlyWeather]
     private let timeZone: TimeZone
 
+    /// - Parameters:
+    ///   - axisStartHour: 軸の左端の時刻（時）。nil ならその夜の日没から決める。
+    ///   - axisEndHour: 軸の右端の時刻（時）。nil ならその夜の日の出から決める。
     init(
         summary: NightSummary,
         nighttimeHours: [HourlyWeather],
-        axisStartHour: Int = 18,
-        axisEndHour: Int = 6
+        axisStartHour: Int? = nil,
+        axisEndHour: Int? = nil
     ) {
         self.summary = summary
         self.nighttimeHours = nighttimeHours
@@ -123,16 +126,68 @@ struct NightTimelineModel {
         self.timeZone = timeZone
 
         let calendar = ObservationTimeZone.gregorianCalendar(timeZone: timeZone)
-        let dayStart = calendar.startOfDay(for: summary.date)
+        let axis = Self.fixedAxis(
+            startHour: axisStartHour,
+            endHour: axisEndHour,
+            date: summary.date,
+            calendar: calendar
+        ) ?? Self.nightAxis(events: summary.events, calendar: calendar)
+            ?? Self.fallbackAxis(date: summary.date, calendar: calendar)
+        self.axisStart = axis.start
+        self.axisEnd = axis.end
+        self.tickLabels = Self.makeTickLabels(
+            axisStart: axis.start,
+            axisEnd: axis.end,
+            calendar: calendar,
+            timeZone: timeZone
+        )
+    }
+
+    // MARK: - Axis
+
+    /// 時刻を明示された場合の軸。どちらかが nil なら nil。
+    private static func fixedAxis(
+        startHour: Int?,
+        endHour: Int?,
+        date: Date,
+        calendar: Calendar
+    ) -> (start: Date, end: Date)? {
+        guard let startHour, let endHour else { return nil }
+        let dayStart = calendar.startOfDay(for: date)
         // 壁時計の時刻で指す。DST の切り替え日に `.hour` 加算だと 1 時間ずれる。
-        let start = calendar.date(bySettingHour: axisStartHour, minute: 0, second: 0, of: dayStart) ?? dayStart
-        // 終端の時刻が開始以下なら翌日に回り込む（既定の 18:00 → 翌 06:00）。
-        let endDayOffset = axisEndHour <= axisStartHour ? 1 : 0
+        let start = calendar.date(bySettingHour: startHour, minute: 0, second: 0, of: dayStart) ?? dayStart
+        // 終端の時刻が開始以下なら翌日に回り込む（18:00 → 翌 06:00）。
+        let endDayOffset = endHour <= startHour ? 1 : 0
         let endDayStart = calendar.date(byAdding: .day, value: endDayOffset, to: dayStart) ?? dayStart
-        let end = calendar.date(bySettingHour: axisEndHour, minute: 0, second: 0, of: endDayStart) ?? start
-        self.axisStart = start
-        self.axisEnd = end
-        self.tickLabels = Self.makeTickLabels(axisStart: start, axisEnd: end, timeZone: timeZone)
+        let end = calendar.date(bySettingHour: endHour, minute: 0, second: 0, of: endDayStart) ?? start
+        return (start, end)
+    }
+
+    /// 太陽が地平線下にある区間（日没〜日の出）を、外側の正時へ広げた軸。
+    /// 根拠: 18:00〜06:00 固定だと、高緯度の冬は帯の全面が暗夜になって薄明が見えず、
+    ///       夏は帯のほとんどが明るい時間になる。06:00 以降の天の川ウィンドウも切れる。
+    /// 太陽が沈まない夜は nil。
+    private static func nightAxis(events: [AstroEvent], calendar: Calendar) -> (start: Date, end: Date)? {
+        let nightEvents = events.filter { $0.sunAltitude < MilkyWayCalculator.standardSunsetAltitude }
+        guard let first = nightEvents.map(\.date).min(), let last = nightEvents.map(\.date).max() else {
+            return nil
+        }
+        let nightEnd = last.addingTimeInterval(MilkyWayCalculator.Constants.sampleIntervalSeconds)
+        guard let start = calendar.dateInterval(of: .hour, for: first)?.start,
+              let endHour = calendar.dateInterval(of: .hour, for: nightEnd) else { return nil }
+        // ちょうど正時に終わる夜は、その正時を右端にする。
+        let end = endHour.start == nightEnd ? nightEnd : endHour.end
+        guard end > start else { return nil }
+        return (start, end)
+    }
+
+    private static func fallbackAxis(date: Date, calendar: Calendar) -> (start: Date, end: Date) {
+        fixedAxis(
+            startHour: Constants.fallbackStartHour,
+            endHour: Constants.fallbackEndHour,
+            date: date,
+            calendar: calendar
+        ) ?? (date, date)
     }
 
     var totalSeconds: TimeInterval { axisEnd.timeIntervalSince(axisStart) }
@@ -180,39 +235,86 @@ struct NightTimelineModel {
             .map { (fraction(of: $0.date), $0.cloudCoverPercent, $0.precipitationMM) }
     }
 
+    /// 雲ストリップの塗り区間。各サンプルはその時刻の前後 30 分だけを覆う。
+    /// 根拠: 予報の無い時間帯まで最初・最後の値で塗ると、値があるように見えてしまう。
+    ///       今夜の途中から開いた場合や予報期間の端では、覆えない時間帯を空けておく。
+    var cloudSegments: [(start: Double, end: Double, cloudCoverPercent: Double, precipitationMM: Double)] {
+        guard totalSeconds > 0 else { return [] }
+        let halfWidth = Constants.cloudSampleHalfWidthSeconds / totalSeconds
+        let samples = cloudSamples
+        return samples.indices.map { index in
+            let sample = samples[index]
+            var start = sample.fraction - halfWidth
+            var end = sample.fraction + halfWidth
+            // 隣のサンプルが 1 時間より近い場合は中点で分け、重ね塗りを避ける。
+            if index > samples.startIndex {
+                start = max(start, (samples[index - 1].fraction + sample.fraction) / 2)
+            }
+            if index < samples.index(before: samples.endIndex) {
+                end = min(end, (sample.fraction + samples[index + 1].fraction) / 2)
+            }
+            return (max(start, 0), min(end, 1), sample.cloudCoverPercent, sample.precipitationMM)
+        }
+    }
+
+    /// 軸の両端の時刻表記（目盛りを間引く文字サイズで使う）。
+    var axisStartText: String { axisStart.nightTimeString(timeZone: timeZone) }
+    var axisEndText: String { axisEnd.nightTimeString(timeZone: timeZone) }
+
+    /// 軸の長さに合う目盛り間隔（時間）。区間数が `maximumTickIntervals` 以下になる最小の刻みを選ぶ。
+    static func tickStepHours(totalSeconds: TimeInterval) -> Int {
+        let hours = totalSeconds / 3600
+        return Constants.tickStepCandidates.first { hours / Double($0) <= Double(Constants.maximumTickIntervals) }
+            ?? Constants.tickStepCandidates.last ?? 6
+    }
+
+    /// 時計の時刻が刻みの倍数になる正時に目盛りを置く（3 時間刻みなら 0・3・6…時）。
     private static func makeTickLabels(
         axisStart: Date,
         axisEnd: Date,
+        calendar: Calendar,
         timeZone: TimeZone
     ) -> [(fraction: Double, text: String)] {
         let totalSeconds = axisEnd.timeIntervalSince(axisStart)
         guard totalSeconds > 0 else { return [] }
-        return stride(from: 0, through: totalSeconds, by: Constants.tickIntervalSeconds).map { offset in
-            let date = axisStart.addingTimeInterval(offset)
-            // fraction(of:) と同じく軸の外側は 0.0 / 1.0 に丸める。
-            let fraction = min(max(date.timeIntervalSince(axisStart) / totalSeconds, 0), 1)
-            return (fraction, date.nightTimeString(timeZone: timeZone))
+        let step = tickStepHours(totalSeconds: totalSeconds)
+        var ticks: [(fraction: Double, text: String)] = []
+        var cursor = calendar.dateInterval(of: .hour, for: axisStart)?.start ?? axisStart
+        // 軸は最長でも 1 日強なので、念のための上限で無限ループを防ぐ。
+        for _ in 0...Constants.maximumAxisHours {
+            guard cursor <= axisEnd else { break }
+            if cursor >= axisStart, calendar.component(.hour, from: cursor) % step == 0 {
+                ticks.append((cursor.timeIntervalSince(axisStart) / totalSeconds, cursor.nightTimeString(timeZone: timeZone)))
+            }
+            guard let next = calendar.date(byAdding: .hour, value: 1, to: cursor) else { break }
+            cursor = next
         }
+        return ticks
     }
 
     /// 暗夜の時間帯表記。暗い時間が無い夜は nil。
     var darkRangeText: String? { summary.darkRangeText.nilIfEmpty }
 
-    /// 天の川ウィンドウの時間帯表記（例: "22:00〜02:00"）。ウィンドウが無い夜は nil。
+    /// 天の川ウィンドウの時間帯表記（例: "22:00 〜 02:00"）。ウィンドウが無い夜は nil。
     var milkyWayRangeText: String? {
         guard let window = summary.bestViewingWindow else { return nil }
-        let start = window.start.nightTimeString(timeZone: timeZone)
-        let end = window.end.nightTimeString(timeZone: timeZone)
-        return "\(start)〜\(end)"
+        return DateFormatters.nightTimeRangeString(from: window.start, to: window.end, timeZone: timeZone)
     }
 
-    /// 暗夜の長さ（例: "9.0h"）。
+    /// 暗夜の長さ（例: "9.0時間"）。
     var darkHoursText: String {
-        "\(L10n.number(summary.totalDarkHours, fractionDigits: 1))h"
+        DisplayFormat.hours(summary.totalDarkHours)
     }
 
     private enum Constants {
-        static let tickIntervalSeconds: TimeInterval = 3 * 3600
+        static let fallbackStartHour = 18
+        static let fallbackEndHour = 6
+        static let tickStepCandidates = [1, 2, 3, 4, 6]
+        /// 目盛りの区間数の上限（ラベルは最大でこれ + 1 個）。帯の幅に 5〜6 個までなら重ならない。
+        static let maximumTickIntervals = 5
+        static let maximumAxisHours = 48
+        /// 時間別予報 1 件が代表する時間幅の半分。
+        static let cloudSampleHalfWidthSeconds: TimeInterval = 1800
     }
 }
 
@@ -222,9 +324,9 @@ struct NightTimelineModel {
 struct BestNightPick {
     let summary: NightSummary
     let index: StarGazingIndex
-    /// 天気を考慮した観測可能時間帯（例: "21:00〜03:30"）。算出できない場合は nil。
+    /// 天気を考慮した観測可能時間帯（例: "21:00 〜 03:30"）。算出できない場合は nil。
     let windowText: String?
-    /// 選定理由の短文（例: "雲量18%・暗夜9.0h"）。
+    /// 選定理由の短文（例: "雲量18%・暗夜9.0時間"）。
     let reasonText: String
     /// UI で強調表示する価値があるか。条件が並の夜を過度に推さないための判定。
     let isWorthHighlighting: Bool
@@ -312,20 +414,20 @@ struct BestNightPicker {
         )
     }
 
-    /// 天気込みの観測可能時間帯を "HH:mm〜HH:mm" で返す。
+    /// 天気込みの観測可能時間帯を "HH:mm 〜 HH:mm" で返す。
     /// - Note: `weatherAwareRangeText` は「観測不可」「月明かり」といった非時刻の値も返すため、
     ///         時刻レンジだけが欲しいここではウィンドウから直接組み立てる。
     private static func windowText(_ window: (start: Date, end: Date)?, timeZone: TimeZone) -> String? {
         guard let window else { return nil }
-        return "\(window.start.nightTimeString(timeZone: timeZone))〜\(window.end.nightTimeString(timeZone: timeZone))"
+        return DateFormatters.nightTimeRangeString(from: window.start, to: window.end, timeZone: timeZone)
     }
 
     private static func reasonText(_ candidate: Candidate) -> String {
-        let darkHours = L10n.number(candidate.summary.totalDarkHours, fractionDigits: 1)
+        let darkHours = DisplayFormat.hours(candidate.summary.totalDarkHours)
         if candidate.isReliableWeather, let weather = candidate.weather {
-            return L10n.format("雲量%@・暗夜%@h", L10n.percent(weather.avgCloudCover), darkHours)
+            return L10n.format("雲量%@・暗夜%@", L10n.percent(weather.avgCloudCover), darkHours)
         }
-        return L10n.format("暗夜%@h", darkHours)
+        return L10n.format("暗夜%@", darkHours)
     }
 
     private static func isWorthHighlighting(winner: Candidate, otherScores: [Int]) -> Bool {

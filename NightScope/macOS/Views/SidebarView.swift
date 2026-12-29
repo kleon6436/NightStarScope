@@ -1,5 +1,6 @@
 import SwiftUI
 import MapKit
+import AppKit
 
 /// メインウィンドウ左側で場所と日付を選択するサイドバー。
 struct SidebarView: View {
@@ -30,13 +31,17 @@ struct SidebarView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.sm) {
-            locationSection
-            Divider()
-            dateSection
+        // 地図とカレンダーは固定の大きさにし、検索候補やお気に入りが増えたぶんはスクロールで受ける。
+        ScrollView {
+            VStack(alignment: .leading, spacing: Spacing.sm) {
+                locationSection
+                Divider()
+                dateSection
+            }
+            .padding(.horizontal, Layout.sidebarHorizontalPadding)
+            .padding(.vertical, Layout.sidebarVerticalPadding)
         }
-        .padding(.horizontal, Layout.sidebarHorizontalPadding)
-        .padding(.vertical, Layout.sidebarVerticalPadding)
+        .scrollBounceBehavior(.basedOnSize)
     }
 
     // MARK: - Location Section
@@ -50,14 +55,25 @@ struct SidebarView: View {
                 "位置情報エラー",
                 isPresented: locationErrorAlertBinding,
                 presenting: viewModel.locationError
-            ) { _ in
-                Button("OK") {
+            ) { error in
+                if error == .denied, let settingsURL = Self.locationPrivacySettingsURL {
+                    Button(L10n.tr("システム設定を開く")) {
+                        NSWorkspace.shared.open(settingsURL)
+                        viewModel.clearLocationError()
+                    }
+                }
+                Button("OK", role: .cancel) {
                     viewModel.clearLocationError()
                 }
             } message: { error in
                 Text(error.localizedDescription)
             }
     }
+
+    /// システム設定の「位置情報サービス」ペイン。
+    private static let locationPrivacySettingsURL = URL(
+        string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices"
+    )
 
     private var locationSectionContent: some View {
         VStack(alignment: .leading, spacing: Spacing.sm) {
@@ -116,8 +132,17 @@ struct SidebarView: View {
     @ViewBuilder
     private var searchResultsList: some View {
         switch viewModel.searchPresentation {
-        case .hidden, .loading:
+        case .hidden:
             EmptyView()
+        case .loading(let previousResults):
+            // 入力のたびに候補が消えて地図が上下しないよう、次の結果が届くまで前回の候補を残す。
+            if !previousResults.isEmpty {
+                SidebarSearchResultsList(
+                    searchResults: previousResults,
+                    highlightedIndex: SidebarSearchInteraction.noSelectionIndex,
+                    onSelect: confirmSelection
+                )
+            }
         case .results(let results):
             SidebarSearchResultsList(
                 searchResults: results,
@@ -155,8 +180,8 @@ struct SidebarView: View {
                 isLocating: viewModel.isLocating,
                 centerTrigger: viewModel.currentLocationCenterTrigger,
                 viewingDirection: viewingDirection,
-                mapMinHeight: viewModel.dynamicMapMinHeight,
-                mapMaxHeight: viewModel.dynamicMapMaxHeight
+                mapMinHeight: LayoutMacOS.sidebarMapHeight,
+                mapMaxHeight: LayoutMacOS.sidebarMapHeight
             )
             .equatable()
         }
@@ -195,14 +220,27 @@ struct SidebarView: View {
                 viewModel.toggleCurrentLocationFavorite()
             } label: {
                 Image(systemName: viewModel.isCurrentLocationFavorited ? "star.fill" : "star")
-                    .foregroundStyle(viewModel.isCurrentLocationFavorited ? .yellow : .secondary)
+                    // 黄色は明るいサイドバー上で読み取りにくいため、オレンジで塗る。
+                    .foregroundStyle(viewModel.isCurrentLocationFavorited ? Color.orange : Color.secondary)
+                    .frame(
+                        minWidth: LayoutMacOS.iconButtonHitSize,
+                        minHeight: LayoutMacOS.iconButtonHitSize
+                    )
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(
-                viewModel.isCurrentLocationFavorited ? L10n.tr("お気に入りから削除") : L10n.tr("お気に入りに追加")
+            .help(favoriteToggleLabel)
+            .accessibilityLabel(favoriteToggleLabel)
+            .accessibilityHint(
+                viewModel.isCurrentLocationFavorited
+                    ? L10n.tr("現在の場所をお気に入りから削除します")
+                    : L10n.tr("現在の場所をお気に入りに保存します")
             )
-            .accessibilityHint(L10n.tr("現在の場所をお気に入りに保存します"))
         }
+    }
+
+    private var favoriteToggleLabel: String {
+        viewModel.isCurrentLocationFavorited ? L10n.tr("お気に入りから削除") : L10n.tr("お気に入りに追加")
     }
 
     @ViewBuilder
@@ -299,9 +337,20 @@ struct SidebarView: View {
         SidebarDateSection(
             selectedDate: $selectedDate,
             timeZone: viewModel.selectedTimeZone,
-            cellHeight: viewModel.calendarCellHeight,
+            cellHeight: LayoutMacOS.sidebarCalendarCellHeight,
             today: currentObservationDate?()
         )
+    }
+}
+
+private extension View {
+    /// サイドバー内のリスト面。サイドバー自体がガラスなので、重ねるのは不透明度の低い塗りにとどめる。
+    func sidebarListSurface() -> some View {
+        background(
+            Color.primary.opacity(LayoutMacOS.sidebarListSurfaceOpacity),
+            in: RoundedRectangle(cornerRadius: Layout.smallCornerRadius, style: .continuous)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: Layout.smallCornerRadius, style: .continuous))
     }
 }
 
@@ -467,17 +516,25 @@ private struct SidebarSearchResultsList: View {
     var body: some View {
         let items = Array(searchResults.prefix(SidebarSearchInteraction.maxVisibleResults).enumerated())
 
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(items, id: \.offset) { index, item in
-                    searchResultRow(item: item, index: index)
-                    if index < items.count - 1 { Divider() }
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(items, id: \.offset) { index, item in
+                        searchResultRow(item: item, index: index)
+                            .id(index)
+                        if index < items.count - 1 { Divider() }
+                    }
                 }
+            }
+            // 見えるのは 2 行ぶんなので、矢印キーで動かしたハイライトを表示範囲へ追従させる。
+            .onChange(of: highlightedIndex) { _, newIndex in
+                guard items.indices.contains(newIndex) else { return }
+                proxy.scrollTo(newIndex)
             }
         }
         .frame(maxHeight: effectiveMaxHeight)
         .scrollBounceBehavior(.basedOnSize)
-        .glassEffect(in: RoundedRectangle(cornerRadius: Layout.smallCornerRadius))
+        .sidebarListSurface()
     }
 
     private func searchResultRow(item: MKMapItem, index: Int) -> some View {
@@ -539,7 +596,7 @@ private struct SidebarFavoritesListView: View {
             }
             .frame(maxHeight: effectiveMaxHeight)
             .scrollBounceBehavior(.basedOnSize)
-            .glassEffect(in: RoundedRectangle(cornerRadius: Layout.smallCornerRadius))
+            .sidebarListSurface()
         }
     }
 
@@ -583,11 +640,7 @@ private struct FavoriteRowButton: View {
                         .font(.callout)
                         .lineLimit(1)
                     Text(
-                        L10n.format(
-                            "%.4f, %.4f",
-                            favorite.latitude,
-                            favorite.longitude
-                        )
+                        DisplayFormat.coordinate(latitude: favorite.latitude, longitude: favorite.longitude)
                     )
                     .font(.caption2)
                     .foregroundStyle(.secondary)

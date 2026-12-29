@@ -6,7 +6,7 @@ struct ViewingWindowsSectionViewModel {
 
     /// 開始時刻と終了時刻を 1 行で表示する。
     func windowTimeText(_ window: ViewingWindow, timeZone: TimeZone) -> String {
-        "\(window.start.nightTimeString(timeZone: timeZone)) 〜 \(window.end.nightTimeString(timeZone: timeZone))"
+        DateFormatters.nightTimeRangeString(from: window.start, to: window.end, timeZone: timeZone)
     }
 
     /// 最大高度を読みやすい表記へ整形する。

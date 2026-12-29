@@ -19,7 +19,7 @@ enum SummaryCardStyle {
 
 /// `MetricCard` はジェネリクスのため、定数はファイルスコープへ置く。
 private enum MetricCardMetrics {
-    static let padding: CGFloat = 14
+    static let padding: CGFloat = Layout.cardPadding
     static let iconSize: CGFloat = 14
 }
 

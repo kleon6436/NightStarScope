@@ -108,6 +108,16 @@ enum DateFormatters {
         FormatterFactory.observationTimeZone(dateFormat: "HH:mm", timeZone: timeZone).string(from: date)
     }
 
+    /// 開始〜終了の時刻レンジ（ja: "21:00 〜 03:30" / en: "21:00 – 03:30"）。
+    /// 区切りはカタログで言語ごとに決めるため、時刻レンジは必ずここを通す。
+    static func nightTimeRangeString(from start: Date, to end: Date, timeZone: TimeZone = .current) -> String {
+        L10n.format(
+            "%@ 〜 %@",
+            nightTimeString(from: start, timeZone: timeZone),
+            nightTimeString(from: end, timeZone: timeZone)
+        )
+    }
+
     static func monthTitleString(from date: Date, timeZone: TimeZone = .current) -> String {
         FormatterFactory.localizedDate(template: "yMMMM", timeZone: timeZone).string(from: date)
     }
@@ -154,6 +164,26 @@ enum DateFormatters {
     
     static func yearMonthDayWeekdayStringWithoutWeekday(from date: Date, timeZone: TimeZone = .current) -> String {
         FormatterFactory.localizedDate(template: "yMMMMd", timeZone: timeZone).string(from: date)
+    }
+}
+
+// MARK: - Week Layout
+
+/// 月表示カレンダーの列の並び。週の始まりは利用者の地域設定に従う（日本・米国は日曜、欧州などは月曜）。
+enum WeekLayout {
+    /// 利用者の地域設定での週の始まり（1=日曜 … 7=土曜）。
+    static var localeFirstWeekday: Int { Calendar.autoupdatingCurrent.firstWeekday }
+
+    /// 日曜始まりの曜日記号（`veryShortStandaloneWeekdaySymbols` など）を、週の始まりが先頭になるよう並べ替える。
+    static func orderedWeekdaySymbols(_ symbols: [String], firstWeekday: Int = localeFirstWeekday) -> [String] {
+        guard !symbols.isEmpty else { return symbols }
+        let offset = ((firstWeekday - 1) % symbols.count + symbols.count) % symbols.count
+        return Array(symbols[offset...] + symbols[..<offset])
+    }
+
+    /// 月の 1 日の曜日（1=日曜 … 7=土曜）から、グリッドの先頭に置く空白セルの数を返す。
+    static func leadingBlankCount(weekday: Int, firstWeekday: Int = localeFirstWeekday) -> Int {
+        ((weekday - firstWeekday) % 7 + 7) % 7
     }
 }
 

@@ -9,13 +9,6 @@ struct iOSLunarCalendarView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: Spacing.md) {
-                    iOSTabHeaderView(title: L10n.tr("月齢カレンダー"), horizontalPadding: Spacing.xs) {
-                        Text("月の満ち欠けと月明かりの少ない夜")
-                            .font(.subheadline)
-                            .lineLimit(2)
-                    } trailing: {
-                        EmptyView()
-                    }
                     LunarCalendarView(viewModel: viewModel)
                         .contentCard()
                     if let day = viewModel.selectedDay {
@@ -28,8 +21,11 @@ struct iOSLunarCalendarView: View {
                     }
                 }
                 .padding(.horizontal, Spacing.sm)
-                .padding(.vertical, Spacing.sm)
+                .padding(.bottom, Spacing.sm)
             }
+            .navigationTitle(L10n.tr("月齢カレンダー"))
+            .navigationSubtitle(L10n.tr("月の満ち欠けと月明かりの少ない夜"))
+            .scrollEdgeEffectStyle(.soft, for: .top)
             .dynamicTypeSize(...LunarCalendarStyle.maximumTypeSize)
         }
     }

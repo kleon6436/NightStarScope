@@ -52,6 +52,8 @@ protocol WeatherProviding: AnyObject, Observable, Sendable {
     var errorMessage: String? { get }
     /// 観測地の現在気温（℃）。未取得・古すぎる場合は nil。
     var currentTemperatureCelsius: Double? { get }
+    /// 表示中の予報を取得した時刻。未取得なら nil。
+    var lastUpdated: Date? { get }
 
     func fetchWeather(latitude: Double, longitude: Double, timeZone: TimeZone) async
     func summary(for date: Date) -> DayWeatherSummary?
@@ -65,3 +67,7 @@ protocol WeatherProviding: AnyObject, Observable, Sendable {
     func prepareForLocationChange(latitude: Double, longitude: Double, timeZone: TimeZone)
 }
 
+
+extension WeatherProviding {
+    var lastUpdated: Date? { nil }
+}

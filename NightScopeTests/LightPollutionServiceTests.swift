@@ -55,18 +55,19 @@ final class LightPollutionServiceTests: XCTestCase {
         XCTAssertEqual(bortle1, bortle2, "同じ座標では値が変わらないはず")
     }
 
-    func test_prepareForLocationChange_preservesNearbyCachedFetchResult() async {
+    /// 近い座標でも前の地点の結果を使い回さない。
+    /// 収録範囲の境界（北緯 75 度）をまたぐ 0.04 度差の 2 地点で、後の地点が範囲外と判定されることで確かめる。
+    func test_fetchSnapshot_nearbyCoordinate_doesNotReusePreviousResult() async {
         let grid = makeSingleCellGrid(brightness: 0.172)
         let service = LightPollutionService(gridData: grid)
 
-        await service.fetch(latitude: 35.0, longitude: 139.0)
-        let cachedBortle = service.bortleClass
+        await service.fetch(latitude: 74.98, longitude: 20.0)
+        XCTAssertNotNil(service.bortleClass)
 
-        service.prepareForLocationChange()
-        let snapshot = await service.fetchSnapshot(latitude: 35.01, longitude: 139.01)
+        let nearby = await service.fetchSnapshot(latitude: 75.02, longitude: 20.0)
 
-        XCTAssertEqual(snapshot.bortleClass, cachedBortle)
-        XCTAssertFalse(snapshot.fetchFailed)
+        XCTAssertTrue(nearby.isOutOfCoverage)
+        XCTAssertNil(nearby.bortleClass)
     }
 
     /// 観測地変更の前に始まった取得が、グリッド読み込み待ちの後で新しい観測地の値を上書きしない。

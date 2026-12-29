@@ -28,6 +28,9 @@ extension Color {
         })
     }
     #endif
+
+    /// 月・星のアイコンに使う黄色。素の `.yellow` は白いカードの上でほとんど見えないため、ライトでは濃い琥珀にする。
+    static let celestialAccent = Color.adaptive(light: Color(red: 0.72, green: 0.48, blue: 0.0), dark: .yellow)
 }
 
 // MARK: - Platform View Modifiers
@@ -56,36 +59,45 @@ extension View {
         #endif
     }
 
-    /// 行の詳細を、macOS はホバー中のツールチップ、iOS はタップで開くシートで見せる。
-    /// - Note: ホバー中の背景と `zIndex` は呼び出し側で `isHovered` を見て付ける。
-    func hoverTooltipOrTapSheet<Tooltip: View, Sheet: View>(
+    /// 行の詳細を、macOS はクリックまたはキーボードで開くポップオーバー、iOS はタップで開くシートで見せる。
+    /// ホバーだけで出すとキーボードや VoiceOver から開けず、最下行ではカードの外へはみ出すため。
+    /// - Note: ホバー中の背景は呼び出し側で `isHovered` を見て付ける。
+    func detailPopoverOrTapSheet<Popover: View, Sheet: View>(
         isHovered: Binding<Bool>,
-        @ViewBuilder tooltip: @escaping () -> Tooltip,
+        @ViewBuilder popover: @escaping () -> Popover,
         @ViewBuilder sheet: @escaping () -> Sheet
     ) -> some View {
-        modifier(HoverTooltipOrTapSheetModifier(isHovered: isHovered, tooltip: tooltip, sheet: sheet))
+        modifier(DetailPopoverOrTapSheetModifier(isHovered: isHovered, popover: popover, sheet: sheet))
     }
 }
 
-private struct HoverTooltipOrTapSheetModifier<Tooltip: View, Sheet: View>: ViewModifier {
+private struct DetailPopoverOrTapSheetModifier<Popover: View, Sheet: View>: ViewModifier {
     @Binding var isHovered: Bool
-    let tooltip: () -> Tooltip
+    let popover: () -> Popover
     let sheet: () -> Sheet
-    @State private var isSheetPresented = false
+    @State private var isDetailPresented = false
 
     func body(content: Content) -> some View {
         #if os(macOS)
         content
             .onHover { isHovered = $0 }
-            .overlay(alignment: .bottomTrailing) {
-                if isHovered {
-                    tooltip()
-                }
+            .onTapGesture { isDetailPresented = true }
+            .focusable()
+            .onKeyPress(.space) {
+                isDetailPresented = true
+                return .handled
             }
+            .onKeyPress(.return) {
+                isDetailPresented = true
+                return .handled
+            }
+            .accessibilityAction { isDetailPresented = true }
+            .popover(isPresented: $isDetailPresented, arrowEdge: .trailing, content: popover)
         #else
         content
-            .onTapGesture { isSheetPresented = true }
-            .sheet(isPresented: $isSheetPresented, content: sheet)
+            .onTapGesture { isDetailPresented = true }
+            .accessibilityAction { isDetailPresented = true }
+            .sheet(isPresented: $isDetailPresented, content: sheet)
         #endif
     }
 }

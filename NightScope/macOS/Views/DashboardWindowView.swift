@@ -10,6 +10,10 @@ struct DashboardWindowView: View {
     @State private var dismissedSwap: DashboardViewModel.SwappedSelection?
     @AccessibilityFocusState private var isSwapUndoFocused: Bool
     @ScaledMetric(relativeTo: .body) private var adaptiveGridMinimumWidth: CGFloat = 360
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    static let windowID = "dashboard"
 
     let dependencies: DashboardSceneDependencies
 
@@ -24,15 +28,14 @@ struct DashboardWindowView: View {
         _viewModel = State(
             wrappedValue: DashboardViewModel(
                 comparisonController: dashboardComparisonController,
-                favoriteStore: dependencies.appController.favoriteStore
+                favoriteStore: dependencies.appController.favoriteStore,
+                observationModeProvider: { [preference = dependencies.observationModePreference] in preference.mode }
             )
         )
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            headerBar
-
             ScrollView {
                 VStack(alignment: .leading, spacing: Spacing.sm) {
                     DashboardSearchSection(viewModel: viewModel)
@@ -42,17 +45,23 @@ struct DashboardWindowView: View {
 
                     stateContent
                 }
-                .padding(.horizontal, Spacing.md)
-                .padding(.top, Spacing.xs)
-                .padding(.bottom, Spacing.md)
+                .padding(Spacing.md)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                // 帯の出入りでカードが跳ねないよう、位置の変化をなめらかにつなぐ。
+                .animation(bannerAnimation, value: visibleSwap)
+                .animation(bannerAnimation, value: visibleErrorMessage)
             }
 
             footer
                 .padding([.horizontal, .bottom], Spacing.md)
         }
-        .frame(minWidth: 880, minHeight: 600)
+        .frame(minWidth: LayoutMacOS.dashboardMinWidth, minHeight: LayoutMacOS.dashboardMinHeight)
         .navigationTitle(L10n.tr("複数地点ダッシュボード"))
+        .toolbar {
+            toolbarContent
+        }
+        // メニューの「データを更新」（⌘R）をこのウィンドウでも使えるようにする。
+        .focusedSceneValue(\.refreshAction, refreshInBackground)
         .onAppear {
             Task {
                 await viewModel.refresh()
@@ -82,29 +91,28 @@ struct DashboardWindowView: View {
         }
     }
 
-    private var headerBar: some View {
-        HStack(alignment: .center, spacing: Spacing.sm) {
-            Text(L10n.tr("並び順"))
-                .font(.body)
-                .foregroundStyle(.secondary)
+    private var bannerAnimation: Animation? {
+        reduceMotion ? nil : .standard
+    }
 
-            Picker("", selection: Binding(
-                get: { viewModel.sortKey },
-                set: { newValue in
-                    DispatchQueue.main.async {
-                        viewModel.sortKey = newValue
-                    }
-                }
-            )) {
+    private func refreshInBackground() {
+        Task { await viewModel.refresh() }
+    }
+
+    // MARK: - Toolbar
+
+    @ToolbarContentBuilder
+    private var toolbarContent: some ToolbarContent {
+        ToolbarItem(placement: .principal) {
+            Picker(L10n.tr("並び順"), selection: $viewModel.sortKey) {
                 ForEach(DashboardViewModel.SortKey.allCases) { key in
                     Text(key.label).tag(key)
                 }
             }
             .pickerStyle(.segmented)
-            .labelsHidden()
-
-            Spacer(minLength: Spacing.md)
-
+            .help(L10n.tr("並び順"))
+        }
+        ToolbarItem(placement: .primaryAction) {
             Button {
                 isShowingLocationPicker = true
             } label: {
@@ -116,23 +124,27 @@ struct DashboardWindowView: View {
                     ),
                     systemImage: "checklist"
                 )
+                // 選択数はタイトルにしか無いため、ツールバーでもタイトルを出す。
+                .labelStyle(.titleAndIcon)
             }
             .disabled(viewModel.availableFavorites.isEmpty)
-
-            Button {
-                Task { await viewModel.refresh() }
-            } label: {
-                if viewModel.isRefreshing {
-                    ProgressView()
-                        .controlSize(.small)
-                } else {
-                    Label(L10n.tr("データを更新"), systemImage: "arrow.clockwise")
-                }
+        }
+        ToolbarSpacer(.fixed, placement: .primaryAction)
+        ToolbarItem(placement: .primaryAction) {
+            Button(action: refreshInBackground) {
+                // 更新中もボタンの幅を変えないよう、アイコンの上に進行表示を重ねる。
+                Label(L10n.tr("データを更新"), systemImage: "arrow.clockwise")
+                    .opacity(viewModel.isRefreshing ? 0 : 1)
+                    .overlay {
+                        if viewModel.isRefreshing {
+                            ProgressView()
+                                .controlSize(.small)
+                        }
+                    }
             }
             .disabled(viewModel.isRefreshing)
+            .help(L10n.tr("データを更新"))
         }
-        .padding(.horizontal, Spacing.md)
-        .padding(.vertical, Spacing.sm)
     }
 
     @ViewBuilder
@@ -143,6 +155,7 @@ struct DashboardWindowView: View {
                 systemImage: "star",
                 description: Text(L10n.tr("メインウィンドウのサイドバーから追加してください"))
             )
+            .frame(maxWidth: .infinity)
         } else if viewModel.selectedIDs.isEmpty {
             ContentUnavailableView {
                 Text(L10n.tr("地点が選択されていません"))
@@ -154,6 +167,7 @@ struct DashboardWindowView: View {
                 }
                 .buttonStyle(.borderedProminent)
             }
+            .frame(maxWidth: .infinity)
         } else {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: adaptiveGridMinimumWidth), spacing: Spacing.sm)], spacing: Spacing.sm) {
                 ForEach(viewModel.sortedSelectedLocations()) { location in
@@ -164,6 +178,7 @@ struct DashboardWindowView: View {
                         dates: viewModel.matrix.dates,
                         mapSnapshotCache: mapSnapshotCache,
                         onSelect: handleCellSelection(locationID:date:),
+                        onRemoveFromDashboard: removeFromDashboard,
                         onDelete: { viewModel.removeFavorite($0) }
                     )
                     .redacted(reason: isSkeleton ? .placeholder : [])
@@ -175,14 +190,31 @@ struct DashboardWindowView: View {
 
     private var footer: some View {
         HStack {
+            if let notice = viewModel.partialWeatherFailureNotice {
+                Label(notice, systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             Spacer()
             WeatherAttributionBadge()
         }
     }
 
+    /// 表示中のエラー文。閉じたものは出さない。
+    private var visibleErrorMessage: String? {
+        guard let error = viewModel.lastError, error != dismissedErrorMessage else { return nil }
+        return error
+    }
+
+    /// 表示中の入れ替え通知。閉じたものは出さない。
+    private var visibleSwap: DashboardViewModel.SwappedSelection? {
+        guard let swap = viewModel.lastSwap, swap != dismissedSwap else { return nil }
+        return swap
+    }
+
     @ViewBuilder
     private var errorBanner: some View {
-        if let error = viewModel.lastError, error != dismissedErrorMessage {
+        if let error = visibleErrorMessage {
             DashboardErrorBanner(
                 message: error,
                 onRetry: {
@@ -193,12 +225,13 @@ struct DashboardWindowView: View {
                     dismissedErrorMessage = error
                 }
             )
+            .transition(.opacity)
         }
     }
 
     @ViewBuilder
     private var swapBanner: some View {
-        if let swap = viewModel.lastSwap, swap != dismissedSwap {
+        if let swap = visibleSwap {
             HStack(spacing: Spacing.xs) {
                 Image(systemName: "arrow.triangle.2.circlepath")
                     .foregroundStyle(Color.accentColor)
@@ -225,17 +258,11 @@ struct DashboardWindowView: View {
             }
             .padding(.horizontal, Spacing.sm)
             .padding(.vertical, Spacing.xs)
-            .background(
-                RoundedRectangle(cornerRadius: Layout.smallCornerRadius)
-                    .fill(Color(nsColor: .controlBackgroundColor))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: Layout.smallCornerRadius)
-                    .strokeBorder(Color.secondary.opacity(0.15), lineWidth: 1)
-            )
+            .inlineBannerSurface()
             .accessibilityLabel(
                 L10n.format("%@ を外して %@ を追加しました", swap.removedName, swap.addedName)
             )
+            .transition(.opacity)
         }
     }
 
@@ -249,6 +276,16 @@ struct DashboardWindowView: View {
                 date: viewModel.selectionDate(for: locationID, columnDate: date)
             )
         )
+        // アプリは既に前面にあるため、メインウィンドウそのものを前へ出す。
+        MainWindowActivator.bringToFront(openWindow: openWindow)
+    }
+
+    /// お気に入りには残したまま、比較対象から外す。
+    private func removeFromDashboard(_ locationID: UUID) {
+        guard viewModel.selectedIDs.contains(locationID) else { return }
+        viewModel.toggleSelection(locationID)
+        // 「その夜の最良地点」の印は比較対象の中で決まるため、外したら計算し直す。
+        refreshInBackground()
     }
 }
 
@@ -273,14 +310,7 @@ private struct DashboardErrorBanner: View {
         }
         .padding(.horizontal, Spacing.sm)
         .padding(.vertical, Spacing.xs)
-        .background(
-            RoundedRectangle(cornerRadius: Layout.smallCornerRadius)
-                .fill(Color(nsColor: .controlBackgroundColor))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: Layout.smallCornerRadius)
-                .strokeBorder(Color.secondary.opacity(0.15), lineWidth: 1)
-        )
+        .inlineBannerSurface()
         .accessibilityLabel(L10n.format("エラー: %@", message))
     }
 }

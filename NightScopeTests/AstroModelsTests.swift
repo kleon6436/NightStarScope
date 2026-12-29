@@ -221,7 +221,11 @@ final class AstroModelsTests: XCTestCase {
                 nighttimeHours: hours,
                 referenceDate: referenceDate
             ),
-            "\(evening.nightTimeString(timeZone: summary.timeZone)) 〜 \(morning.nightTimeString(timeZone: summary.timeZone))"
+            L10n.format(
+                "%@ 〜 %@",
+                evening.nightTimeString(timeZone: summary.timeZone),
+                morning.nightTimeString(timeZone: summary.timeZone)
+            )
         )
     }
 
@@ -250,7 +254,11 @@ final class AstroModelsTests: XCTestCase {
                 nighttimeHours: hours,
                 referenceDate: referenceDate
             ),
-            "\(morning.nightTimeString(timeZone: summary.timeZone)) 〜 \(morning.addingTimeInterval(15 * 60).nightTimeString(timeZone: summary.timeZone))"
+            L10n.format(
+                "%@ 〜 %@",
+                morning.nightTimeString(timeZone: summary.timeZone),
+                morning.addingTimeInterval(15 * 60).nightTimeString(timeZone: summary.timeZone)
+            )
         )
     }
 
@@ -375,7 +383,7 @@ final class AstroModelsTests: XCTestCase {
 
         XCTAssertEqual(summary.eveningDarkStart, darkStart)
         XCTAssertEqual(summary.morningDarkEnd, darkEnd)
-        XCTAssertEqual(summary.darkRangeText, "00:45 〜 04:45")
+        XCTAssertEqual(summary.darkRangeText, L10n.format("%@ 〜 %@", "00:45", "04:45"))
     }
 
     // MARK: - 白夜の天気カバレッジ

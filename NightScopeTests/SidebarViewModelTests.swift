@@ -121,6 +121,26 @@ final class SidebarViewModelTests: XCTestCase {
         XCTAssertTrue(vm.isShowingCommittedSelection)
     }
 
+    func test_selectSearchResult_sameCoordinate_doesNotRestoreNameOnLaterLocationChange() async {
+        let locationController = MockLocationController()
+        locationController.selectedLocation = CLLocationCoordinate2D(latitude: 35.3606, longitude: 138.7274)
+        let lightService = MockLightPollutionService()
+        let vm = SidebarViewModel(locationController: locationController, lightPollutionService: lightService)
+        let item = makeTestMapItem(latitude: 35.3606, longitude: 138.7274)
+        item.name = "富士山五合目"
+
+        // 現在の観測地と同じ座標の候補を選ぶ（座標は変わらない）。
+        vm.selectSearchResult(item, searchTextBehavior: .fillSelectionName)
+        vm.updateSearchText("別の検索")
+
+        // その後、別の経路（ダッシュボードなど）から観測地が変わる。
+        locationController.selectedLocation = CLLocationCoordinate2D(latitude: 43.0621, longitude: 141.3544)
+        await waitUntil { vm.searchText != "別の検索" }
+
+        XCTAssertTrue(vm.searchText.isEmpty, "古い地名が検索欄へ戻ってはいけない")
+        XCTAssertFalse(vm.isShowingCommittedSelection)
+    }
+
     func test_selectSearchResult_clear_selectsItem() {
         let locationController = MockLocationController()
         let lightService = MockLightPollutionService()

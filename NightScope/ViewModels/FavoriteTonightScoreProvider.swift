@@ -3,12 +3,23 @@ import Observation
 
 /// サイドバーのお気に入り行に表示する「今夜の星空指数」1 件分の表示データ。
 struct FavoriteTonightScore: Equatable, Sendable {
-    let score: Int
-    let tier: StarGazingIndex.Tier
+    private(set) var score: Int
+    private(set) var tier: StarGazingIndex.Tier
     let bortleClass: Double?
     let computedAt: Date
     /// このスコアが対象とする観測夜（列のタイムゾーンの暦日 0 時）。夜が切り替わったらキャッシュを無効にする。
     let observationDate: Date
+    /// 観測モードごとに補正した点数。総合（`.general`）は `score` と同じ値。
+    var scoresByMode: [ObservationMode: Int] = [:]
+
+    /// 指定の観測モードで補正した表示用の値を返す。メイン画面と同じ補正で、点数の食い違いを防ぐ。
+    func adjusted(for mode: ObservationMode) -> FavoriteTonightScore {
+        guard let modeScore = scoresByMode[mode], modeScore != score else { return self }
+        var adjusted = self
+        adjusted.score = modeScore
+        adjusted.tier = StarGazingIndex.tier(forScore: modeScore)
+        return adjusted
+    }
 }
 
 /// お気に入り地点ごとの「今夜の星空指数」をまとめて計算し、キャッシュして公開する。
@@ -134,7 +145,8 @@ final class FavoriteTonightScoreProvider {
         // 既存値は同じ観測夜のものだけ残し、過去の夜の値は「今夜」として出さないよう取り除く。
         guard !matrix.weatherFailedLocationIDs.contains(target.id),
               let tonight = matrix.dates.first,
-              let index = matrix.cellsByID[ComparisonCell.makeID(locationID: target.id, date: tonight)]?.index
+              let cell = matrix.cellsByID[ComparisonCell.makeID(locationID: target.id, date: tonight)],
+              let index = cell.index
         else {
             lastFailureByFavoriteID[target.id] = referenceDate
             if let cached = scoresByFavoriteID[target.id],
@@ -143,14 +155,18 @@ final class FavoriteTonightScoreProvider {
             }
             return
         }
-        let cellID = ComparisonCell.makeID(locationID: target.id, date: tonight)
         lastFailureByFavoriteID[target.id] = nil
+        // 観測モードは後から切り替えられるため、全モード分の点数をここで求めておく。
+        let scoresByMode = Dictionary(uniqueKeysWithValues: ObservationMode.allCases.map { mode in
+            (mode, cell.adjusted(for: mode, referenceDate: referenceDate).index?.score ?? index.score)
+        })
         scoresByFavoriteID[target.id] = FavoriteTonightScore(
             score: index.score,
             tier: index.tier,
-            bortleClass: matrix.cellsByID[cellID]?.bortleClass,
+            bortleClass: cell.bortleClass,
             computedAt: referenceDate,
-            observationDate: tonight
+            observationDate: tonight,
+            scoresByMode: scoresByMode
         )
     }
 

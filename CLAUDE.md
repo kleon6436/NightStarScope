@@ -100,6 +100,10 @@ If elevation binaries are absent, `TerrainService` returns nil and the app runs 
 - OS 26 has no synchronous after-change Observation callback (`Observations` delivers on a later turn; `withObservationTracking(options: .didSet)` is OS 27+), so consumers that must stay consistent within the same turn use synchronous owner hooks instead: `LocationController.selectionDidChange`, `AppController.observationStateDidChange`, and the iCloud store's `onLocationsChanged` / `onEvacuated` / `onAccountChanged`. Use `Observations` only where deferring the reaction is harmless.
 - Batch state mutations use `performObservationStateBatchUpdate {}` to emit one `ObservationState` change instead of many.
 - `DashboardCommandBridge` passes selections from the macOS Dashboard window to `AppController` through a synchronous handler.
+- macOS scenes: the main `WindowGroup`, plus single-instance `Window` scenes for the Dashboard and the star map (`StarMapWindowView`, id `starMap`, ⌘⇧S). `StarMapViewModel.isStarMapOpen` follows the star map window. Settings is a `TabView` on macOS and a form on iOS, built from the same section views.
+- The observation mode (`ObservationModePreference`) applies to every score on screen: the detail view, the Dashboard matrix (`DashboardViewModel.matrix`) and the favorites' tonight scores (`SidebarViewModel.favoriteTonightScores`) all adjust for the selected mode.
+- Star map selection lives in `StarMapViewModel` (`selectionTarget` / `selectedObject` / `select(_:)` / `clearSelection()`); views show it with `StarMapSelectionInfoView`.
+- Times are shown in 24-hour form. Build time ranges with `DateFormatters.nightTimeRangeString`, and degrees, coordinates and hour counts with `DisplayFormat`, so wording stays the same across screens and languages.
 - Location changes cancel in-flight calculation tasks and restart them atomically via `scheduleLocationChangeHandling()`.
 - iCloud sync for favorites is opt-in (`iCloudSyncEnabled` UserDefaults key). There is no automatic migration: the iCloud KV store is the source of truth, and `FavoriteSyncReconciler` handles differences from the local list.
 

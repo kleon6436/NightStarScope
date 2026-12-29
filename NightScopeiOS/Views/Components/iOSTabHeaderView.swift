@@ -99,6 +99,22 @@ private struct iOSMaterialPanelModifier: ViewModifier {
 }
 
 extension View {
+    /// ヘッダーの円形ガラスボタンに載せるグリフ。全タブで同じ寸法の枠に収める。
+    func iOSHeaderButtonGlyph() -> some View {
+        font(.headline)
+            .frame(
+                width: IOSDesignTokens.Header.buttonGlyphSize,
+                height: IOSDesignTokens.Header.buttonGlyphSize
+            )
+    }
+
+    /// ヘッダーの円形ガラスボタンの見た目。全タブで同じ大きさ（約 44pt の円）に揃える。
+    func iOSHeaderGlassButtonStyle() -> some View {
+        buttonStyle(.glass)
+            .buttonBorderShape(.circle)
+            .dynamicTypeSize(...IOSDesignTokens.Header.maximumButtonTypeSize)
+    }
+
     /// パネルの見た目を簡単に適用する。既定は不透明サーフェス。
     func iOSMaterialPanel(
         isGlass: Bool = false,

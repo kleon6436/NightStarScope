@@ -2201,6 +2201,240 @@ final class StarMapViewModelTests: XCTestCase {
         }
     }
 
+    // MARK: - Selection
+
+    /// 計算結果を差し替えられる依存関係。テストから次に返すスナップショットを入れ替える。
+    private final class SnapshotBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var snapshot: StarMapComputation.Snapshot
+
+        init(_ snapshot: StarMapComputation.Snapshot) {
+            self.snapshot = snapshot
+        }
+
+        var value: StarMapComputation.Snapshot {
+            get { lock.withLock { snapshot } }
+            set { lock.withLock { snapshot = newValue } }
+        }
+    }
+
+    /// 2026-08-15 21:00 JST の東京の空。星・惑星・月が実際の位置にある。
+    private func makeTokyoEveningSnapshot() throws -> StarMapComputation.Snapshot {
+        let utc = TimeZone(identifier: "UTC") ?? .current
+        let date = try XCTUnwrap(
+            ObservationTimeZone.gregorianCalendar(timeZone: utc)
+                .date(from: DateComponents(year: 2026, month: 8, day: 15, hour: 12))
+        )
+        let julianDate = MilkyWayCalculator.julianDate(from: date)
+        return StarMapComputation.compute(
+            latitude: 35.6762,
+            longitude: 139.6503,
+            julianDate: julianDate,
+            localSiderealTime: MilkyWayCalculator.localSiderealTime(jd: julianDate, longitude: 139.6503),
+            activeMeteorShowers: [],
+            starDisplayDensity: .maximum
+        )
+    }
+
+    private func makeSnapshot(
+        from base: StarMapComputation.Snapshot,
+        planets: [PlanetPosition],
+        moonAltitude: Double = 35
+    ) -> StarMapComputation.Snapshot {
+        StarMapComputation.Snapshot(
+            starField: base.starField,
+            sunAltitude: -30,
+            moonAltitude: moonAltitude,
+            moonAzimuth: 120,
+            moonPhase: 0.25,
+            galacticCenterAltitude: 25,
+            galacticCenterAzimuth: 190,
+            constellationLines: [],
+            constellationLabels: [],
+            planetPositions: planets,
+            meteorShowerRadiants: [],
+            milkyWayBandPoints: []
+        )
+    }
+
+    private func makeSelectionViewModel(box: SnapshotBox) async -> StarMapViewModel {
+        let settings = StarMapDisplaySettings(density: .maximum)
+        let viewModel = StarMapViewModel(
+            appController: makeTokyoAppController(),
+            settingsDependency: StarMapSettingsDependency(
+                currentSettings: { settings },
+                changes: { AsyncStream { $0.finish() } }
+            ),
+            terrainDependency: StarMapTerrainDependency(fetchProfile: { _, _ in nil }),
+            computationDependency: StarMapComputationDependency(computeSnapshot: { _, _, _, _, _, _ in box.value })
+        )
+        viewModel.activatePresentationIfNeeded()
+        await waitUntil { !viewModel.starField.isEmpty }
+        return viewModel
+    }
+
+    private func jupiter(altitude: Double, azimuth: Double = 150) -> PlanetPosition {
+        PlanetPosition(name: "木星", altitude: altitude, azimuth: azimuth, magnitude: -2.3, geocentricDistAU: 5.2)
+    }
+
+    func test_StarMapViewModel_select_exposesPlanetDisplayData() async throws {
+        let base = try makeTokyoEveningSnapshot()
+        let box = SnapshotBox(makeSnapshot(from: base, planets: [jupiter(altitude: 40)]))
+        let viewModel = await makeSelectionViewModel(box: box)
+
+        viewModel.select(.planet(name: "木星"))
+
+        let selected = try XCTUnwrap(viewModel.selectedObject)
+        XCTAssertEqual(selected.kind, .planet)
+        XCTAssertEqual(selected.name, L10n.tr("木星"))
+        XCTAssertEqual(selected.magnitude, -2.3)
+        XCTAssertEqual(selected.altitude, 40)
+        XCTAssertEqual(selected.azimuth, 150)
+        XCTAssertEqual(selected.magnitudeText, L10n.number(-2.3, fractionDigits: 1))
+        XCTAssertEqual(selected.azimuthText, L10n.tr("南東") + " " + L10n.number(150, fractionDigits: 1) + "°")
+    }
+
+    func test_StarMapViewModel_select_exposesStarAndMoonDisplayData() async throws {
+        let base = try makeTokyoEveningSnapshot()
+        let box = SnapshotBox(makeSnapshot(from: base, planets: []))
+        let viewModel = await makeSelectionViewModel(box: box)
+        // ベガは 8 月の東京の宵に天頂近くにある。
+        let vega = try XCTUnwrap(
+            viewModel.starField.starPositions(maxMagnitude: 0.5).first { $0.star.name == "Vega" || $0.star.name == "ベガ" }
+        )
+
+        viewModel.select(.star(catalogIndex: vega.catalogIndex))
+        let star = try XCTUnwrap(viewModel.selectedObject)
+        XCTAssertEqual(star.kind, .star)
+        XCTAssertEqual(star.name, vega.star.localizedName)
+        XCTAssertEqual(star.magnitude, vega.star.magnitude)
+        XCTAssertGreaterThan(star.altitude, 60)
+
+        viewModel.select(.moon)
+        let moon = try XCTUnwrap(viewModel.selectedObject)
+        XCTAssertEqual(moon.kind, .moon)
+        XCTAssertNil(moon.magnitude)
+        XCTAssertEqual(moon.altitude, 35)
+        XCTAssertEqual(moon.azimuth, 120)
+        XCTAssertEqual(
+            moon.detail,
+            MoonPhase.name(phase: 0.25) + L10n.tr("list.separator") + L10n.format("輝面比 %@", L10n.percent(50))
+        )
+    }
+
+    func test_StarMapViewModel_select_ignoresObjectsMissingFromSnapshot() async throws {
+        let base = try makeTokyoEveningSnapshot()
+        let box = SnapshotBox(makeSnapshot(from: base, planets: [jupiter(altitude: 40)]))
+        let viewModel = await makeSelectionViewModel(box: box)
+
+        viewModel.select(.planet(name: "土星"))
+        XCTAssertNil(viewModel.selectionTarget)
+
+        viewModel.select(.planet(name: "木星"))
+        viewModel.select(.meteorShowerRadiant(showerID: "missing"))
+        XCTAssertEqual(viewModel.selectionTarget, .planet(name: "木星"), "無効な対象では選択を変えない")
+
+        viewModel.clearSelection()
+        XCTAssertNil(viewModel.selectionTarget)
+        XCTAssertNil(viewModel.selectedObject)
+    }
+
+    /// 時刻を進めて選択中の天体が沈んだら、選択は自動で外れる。
+    func test_StarMapViewModel_selection_clearsWhenObjectSets() async throws {
+        let base = try makeTokyoEveningSnapshot()
+        let box = SnapshotBox(makeSnapshot(from: base, planets: [jupiter(altitude: 12)]))
+        let viewModel = await makeSelectionViewModel(box: box)
+        viewModel.select(.planet(name: "木星"))
+        XCTAssertNotNil(viewModel.selectedObject)
+
+        // 高度が変わっても地平線より上なら選択は続き、表示データは新しい位置になる。
+        box.value = makeSnapshot(from: base, planets: [jupiter(altitude: 3, azimuth: 250)])
+        viewModel.displayDate = viewModel.displayDate.addingTimeInterval(3600)
+        await waitUntil { viewModel.planetPositions.first?.altitude == 3 }
+        XCTAssertEqual(viewModel.selectedObject?.altitude, 3)
+        XCTAssertEqual(viewModel.selectedObject?.azimuth, 250)
+
+        box.value = makeSnapshot(from: base, planets: [jupiter(altitude: -2, azimuth: 260)])
+        viewModel.displayDate = viewModel.displayDate.addingTimeInterval(3600)
+        await waitUntil { viewModel.planetPositions.first?.altitude == -2 }
+        XCTAssertNil(viewModel.selectionTarget)
+    }
+
+    func test_StarMapViewModel_selectableNonStellarObjects_excludesObjectsBelowHorizon() async throws {
+        let base = try makeTokyoEveningSnapshot()
+        let box = SnapshotBox(
+            makeSnapshot(
+                from: base,
+                planets: [jupiter(altitude: 40), PlanetPosition(name: "土星", altitude: -8, azimuth: 80, magnitude: 0.6, geocentricDistAU: 9)],
+                moonAltitude: -5
+            )
+        )
+        let viewModel = await makeSelectionViewModel(box: box)
+
+        XCTAssertEqual(
+            viewModel.selectableNonStellarObjects.map(\.target),
+            [.planet(name: "木星"), .galacticCenter]
+        )
+    }
+
+    func test_StarMapViewModel_isAboveObstruction_usesHorizonWithoutTerrain() {
+        XCTAssertTrue(StarMapViewModel.isAboveObstruction(altitude: 0.1, azimuth: 90, terrain: nil))
+        XCTAssertFalse(StarMapViewModel.isAboveObstruction(altitude: 0, azimuth: 90, terrain: nil))
+        XCTAssertFalse(StarMapViewModel.isAboveObstruction(altitude: -1, azimuth: 90, terrain: nil))
+    }
+
+    // MARK: - Following current time
+
+    func test_StarMapViewModel_followsCurrentTimeUntilUserPicksATime() throws {
+        let appController = makeTokyoAppController()
+        let viewModel = StarMapViewModel(appController: appController)
+        let calendar = observationCalendar(for: appController.locationController.selectedTimeZone)
+        let now = try XCTUnwrap(calendar.date(from: DateComponents(year: 2025, month: 1, day: 1, hour: 21, minute: 7)))
+        XCTAssertFalse(viewModel.isFollowingCurrentTime)
+
+        viewModel.resetToNow(referenceDate: now)
+        XCTAssertTrue(viewModel.isFollowingCurrentTime)
+        XCTAssertEqual(viewModel.displayDate, now)
+
+        let later = now.addingTimeInterval(5 * 60)
+        viewModel.advanceToCurrentTimeIfFollowing(referenceDate: later)
+        XCTAssertEqual(viewModel.displayDate, later)
+        XCTAssertTrue(viewModel.isFollowingCurrentTime)
+
+        // スライダーで時刻を選んだら追従をやめ、その後の時刻の進みでは表示を動かさない。
+        viewModel.setTimeSliderMinutes(viewModel.timeSliderMinutes + 60)
+        XCTAssertFalse(viewModel.isFollowingCurrentTime)
+        let pickedDate = viewModel.displayDate
+        viewModel.advanceToCurrentTimeIfFollowing(referenceDate: later.addingTimeInterval(10 * 60))
+        XCTAssertEqual(viewModel.displayDate, pickedDate)
+
+        viewModel.resetToNow(referenceDate: later)
+        XCTAssertTrue(viewModel.isFollowingCurrentTime)
+    }
+
+    /// 昼間は現在時刻を表示できず日没へ寄せるため、追従しない。
+    func test_StarMapViewModel_doesNotFollowWhenNowIsDaytime() throws {
+        let appController = makeTokyoAppController()
+        let viewModel = StarMapViewModel(appController: appController)
+        let calendar = observationCalendar(for: appController.locationController.selectedTimeZone)
+        let noon = try XCTUnwrap(calendar.date(from: DateComponents(year: 2025, month: 1, day: 1, hour: 12)))
+
+        viewModel.resetToNow(referenceDate: noon)
+
+        XCTAssertFalse(viewModel.isFollowingCurrentTime)
+        XCTAssertNotEqual(viewModel.displayDate, noon)
+    }
+
+    // MARK: - Label tone
+
+    func test_StarMapLabelTone_switchesWithSunAltitude() {
+        XCTAssertEqual(StarMapLabelTone(sunAltitude: -30), .night)
+        XCTAssertEqual(StarMapLabelTone(sunAltitude: -12), .night)
+        XCTAssertEqual(StarMapLabelTone(sunAltitude: -6), .twilight)
+        XCTAssertEqual(StarMapLabelTone(sunAltitude: 7), .twilight)
+        XCTAssertEqual(StarMapLabelTone(sunAltitude: 20), .daylight)
+    }
+
     // MARK: - Canvas rendering snapshot
 
     /// 固定スナップショットで星図 Canvas を描画し PNG に書き出す（描画最適化の前後比較用）。

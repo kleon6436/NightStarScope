@@ -42,6 +42,7 @@ EXCLUDED_FILES = {
 
 # 行単位の除外。開発者向けの文言や、表示に使われないリテラル。
 EXCLUDED_LINE_MARKERS = (
+    "assert(",
     "assertionFailure(",
     "preconditionFailure(",
     "fatalError(",

@@ -15,6 +15,11 @@ struct MoonPhaseCard: View {
         self.moonAgeDays = summary.moonAge
     }
 
+    /// 月齢カレンダーと同じく、南半球の地点では光る側を左右反転して見せる。
+    private var moonPhaseIcon: String {
+        MoonPhase.icon(phase: summary.moonPhaseAtMidnight, isSouthernHemisphere: summary.location.latitude < 0)
+    }
+
     private var moonRecommendationText: String {
         summary.moonlightLevel.label
     }
@@ -29,7 +34,7 @@ struct MoonPhaseCard: View {
     // MARK: - Compact
 
     private var compactBody: some View {
-        MetricCard(icon: summary.moonPhaseIcon, title: "月の状態", tint: .indigo) {
+        MetricCard(icon: moonPhaseIcon, title: "月の状態", tint: .indigo) {
             VStack(alignment: .leading, spacing: Spacing.xxs) {
                 Text(summary.moonPhaseName)
                     .font(.title3.weight(.semibold))
@@ -54,9 +59,9 @@ struct MoonPhaseCard: View {
 
     private var regularBody: some View {
         VStack(alignment: .leading, spacing: Spacing.xs) {
-            CardHeader(icon: summary.moonPhaseIcon, iconColor: .indigo, title: "月の状態")
+            CardHeader(icon: moonPhaseIcon, iconColor: .indigo, title: "月の状態")
             HStack(alignment: .center, spacing: Spacing.sm) {
-                Image(systemName: summary.moonPhaseIcon)
+                Image(systemName: moonPhaseIcon)
                     .font(.system(size: CardVisual.moonIconSize))
                     .foregroundStyle(.indigo)
                     .summaryCardMetricVisualFrame()

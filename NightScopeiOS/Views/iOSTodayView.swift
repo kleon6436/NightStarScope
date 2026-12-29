@@ -27,6 +27,8 @@ struct iOSTodayView: View {
     let detailViewModel: DetailViewModel
     let observationModePreference: ObservationModePreference
     private let favoriteSyncReconciler: FavoriteSyncReconciler?
+    /// 地点表示をタップしたときに「場所」タブへ移る。未指定（プレビュー等）なら地点は表示のみ。
+    private let onShowLocation: (() -> Void)?
     private let viewModel = iOSTodayViewModel()
     @State private var lightPollutionViewModel: StarGazingIndexCardViewModel
     @State private var weatherViewModel = NightWeatherCardViewModel()
@@ -35,6 +37,10 @@ struct iOSTodayView: View {
     /// ヒーローとタイムラインの下端（スクロール内容の座標系）。空の背景をここまで暗く保つために測る。
     @State private var skyContentBottom: CGFloat = 0
     @State private var topSafeAreaInset: CGFloat = 0
+    /// 観測モードを選び直すたびに増やし、選択の触覚フィードバックを鳴らす。
+    @State private var observationModeFeedbackTrigger = 0
+    /// 「今夜に戻る」を押すたびに増やし、触覚フィードバックを鳴らす。
+    @State private var returnToTonightFeedbackTrigger = 0
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private nonisolated static let scrollContentSpace = "iOSTodayScrollContent"
@@ -43,8 +49,10 @@ struct iOSTodayView: View {
     init(
         detailViewModel: DetailViewModel,
         observationModePreference: ObservationModePreference = ObservationModePreference(),
-        favoriteSyncReconciler: FavoriteSyncReconciler? = nil
+        favoriteSyncReconciler: FavoriteSyncReconciler? = nil,
+        onShowLocation: (() -> Void)? = nil
     ) {
+        self.onShowLocation = onShowLocation
         self.detailViewModel = detailViewModel
         self.observationModePreference = observationModePreference
         self.favoriteSyncReconciler = favoriteSyncReconciler
@@ -117,11 +125,17 @@ struct iOSTodayView: View {
             .refreshable {
                 await viewModel.refreshAll(using: detailViewModel)
             }
-            // 上端は常に暗い空なので、ナビゲーション領域も明色前提で描く。
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { headerToolbar }
+            // 空の背景はスクロールしても画面上端に残るため、バーは外観モードによらず暗色前提で描く。
+            // 下をくぐるカードは上端のスクロールエッジ効果が暗くぼかし、白い文字とボタンが読めるように保つ。
             .toolbarColorScheme(.dark, for: .navigationBar)
+            .scrollEdgeEffectStyle(.soft, for: .top)
+            .sensoryFeedback(.impact(weight: .light), trigger: returnToTonightFeedbackTrigger)
             .sheet(item: $presentedSheet) { sheet in
                 sheetView(for: sheet)
             }
+            .sensoryFeedback(.selection, trigger: observationModeFeedbackTrigger)
             .safeAreaInset(edge: .bottom) {
                 // エラー表示を常設するため、下端の安全領域にオーバーレイを差し込む。
                 DetailErrorOverlay(
@@ -156,6 +170,8 @@ struct iOSTodayView: View {
             systemImage: "moon.zzz",
             description: Text("場所や日付を変更して再度お試しください")
         )
+        // 空のグラデーションは外観モードによらず暗いため、文字もダーク用の色で解決させる。
+        .environment(\.colorScheme, .dark)
     }
 
     @ViewBuilder
@@ -195,9 +211,16 @@ struct iOSTodayView: View {
             }
 
             if weather != nil {
-                WeatherAttributionBadge()
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                    .padding(.horizontal, Spacing.xs)
+                HStack(spacing: Spacing.xs) {
+                    if let updated = detailViewModel.weatherLastUpdatedText {
+                        Text(updated)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: Spacing.xs)
+                    WeatherAttributionBadge()
+                }
+                .padding(.horizontal, Spacing.xs)
             }
         }
     }
@@ -236,69 +259,122 @@ struct iOSTodayView: View {
     /// 空のグラデーションの上に載るため、ヘッダーの文字と装飾は白系で固定する。
     private var headerSection: some View {
         VStack(alignment: .leading, spacing: Spacing.xs) {
-            HStack(alignment: .top, spacing: Spacing.sm) {
-                VStack(alignment: .leading, spacing: Spacing.xxs) {
-                    HStack(spacing: Spacing.xxs) {
-                        Image(systemName: AppIcons.Navigation.locationPin)
-                            .font(.footnote)
-                            .accessibilityHidden(true)
-                        Text(viewModel.locationText(detailViewModel.locationName))
-                            .font(.footnote)
-                            .lineLimit(1)
-                        if let temperatureText = detailViewModel.currentTemperatureText {
-                            Text(verbatim: "· \(temperatureText)")
-                                .font(.footnote.monospacedDigit())
-                                .lineLimit(1)
-                                .fixedSize()
-                                .accessibilityLabel(
-                                    detailViewModel.currentTemperatureAccessibilityLabel ?? temperatureText
-                                )
-                        }
-                    }
-                    .foregroundStyle(HeaderStyle.secondaryTextColor)
+            Text(
+                viewModel.headerTitle(
+                    for: detailViewModel.displayedDate,
+                    timeZone: detailViewModel.selectedTimeZone
+                )
+            )
+            .font(.title2.weight(.semibold))
+            .foregroundStyle(HeaderStyle.primaryTextColor)
+            .lineLimit(2)
+            .minimumScaleFactor(0.9)
 
-                    Text(
-                        viewModel.headerTitle(
-                            for: detailViewModel.displayedDate,
-                            timeZone: detailViewModel.selectedTimeZone
-                        )
-                    )
-                    .font(.title2.weight(.semibold))
-                    .foregroundStyle(HeaderStyle.primaryTextColor)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.9)
+            // 大きな文字サイズで 2 つのカプセルが横に並ばないときは縦に積む。
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: Spacing.xs) {
+                    observationModeButton
+                    returnToTonightButton
                 }
-                .layoutPriority(1)
-
-                Spacer(minLength: 0)
-
-                HStack(spacing: Spacing.xxs) {
-                    calendarButton
-                    settingsButton
+                VStack(alignment: .leading, spacing: 0) {
+                    observationModeButton
+                    returnToTonightButton
                 }
-                // グリフ枠は 44pt の円に合わせた固定寸法のため、枠を超えない文字サイズで頭打ちにする。
-                .dynamicTypeSize(...HeaderStyle.maximumButtonTypeSize)
             }
-
-            observationModeButton
         }
-        .padding(.top, Spacing.xs)
+    }
+
+    /// スクロールしても届くよう、地点と操作ボタンはナビゲーションバーに置く。
+    @ToolbarContentBuilder
+    private var headerToolbar: some ToolbarContent {
+        // 明るいカードが下をくぐっても読めるよう、地点もボタンと同じガラスの台に載せる。
+        ToolbarItem(placement: .topBarLeading) {
+            if let onShowLocation {
+                Button(action: onShowLocation) {
+                    locationLabel
+                        .padding(.horizontal, Spacing.xxs)
+                }
+                .accessibilityHint(L10n.tr("場所タブを開きます"))
+            } else {
+                locationLabel
+                    .padding(.horizontal, Spacing.xxs)
+            }
+        }
+
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            calendarButton
+            settingsButton
+        }
+    }
+
+    private var locationLabel: some View {
+        HStack(spacing: Spacing.xxs) {
+            Image(systemName: AppIcons.Navigation.locationPin)
+                .accessibilityHidden(true)
+            Text(viewModel.locationText(detailViewModel.locationName))
+                .lineLimit(1)
+            if let temperatureText = detailViewModel.currentTemperatureText {
+                Text(verbatim: "· \(temperatureText)")
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .fixedSize()
+                    .accessibilityLabel(
+                        detailViewModel.currentTemperatureAccessibilityLabel ?? temperatureText
+                    )
+            }
+        }
+        .font(.footnote)
+        // ツールバーは項目を最小幅まで詰めるため、地点名が省略されないよう内容の幅を保つ（長い名前は上限で切る）。
+        .frame(maxWidth: IOSDesignTokens.Today.toolbarLocationMaxWidth, alignment: .leading)
+        .fixedSize(horizontal: true, vertical: false)
+        .accessibilityElement(children: .combine)
+    }
+
+    /// 今夜以外の夜を表示しているときだけ出す、今夜へ戻る操作。
+    @ViewBuilder
+    private var returnToTonightButton: some View {
+        if !isSelectedNightTonight {
+            Button {
+                returnToTonightFeedbackTrigger += 1
+                detailViewModel.selectedDate = detailViewModel.currentObservationDate()
+            } label: {
+                Label(L10n.tr("今夜に戻る"), systemImage: "arrow.uturn.backward")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(HeaderStyle.primaryTextColor)
+                    .lineLimit(1)
+                    .padding(.horizontal, Spacing.xs)
+                    .padding(.vertical, IOSDesignTokens.Today.modeCapsuleVerticalPadding)
+                    .background(HeaderStyle.prominentCapsuleFill, in: Capsule())
+                    .frame(minHeight: IOSDesignTokens.minimumTapTarget)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
     }
 
     private var observationModeButton: some View {
         Button {
             presentedSheet = .observationMode
         } label: {
-            Label(
-                L10n.tr(observationModePreference.mode.shortTitleKey),
-                systemImage: observationModePreference.mode.iconSystemName
-            )
+            HStack(spacing: Spacing.xxs) {
+                Label(
+                    L10n.tr(observationModePreference.mode.shortTitleKey),
+                    systemImage: observationModePreference.mode.iconSystemName
+                )
+                // 選択肢が開くことを示す。
+                Image(systemName: "chevron.down")
+                    .font(.caption2.weight(.semibold))
+                    .accessibilityHidden(true)
+            }
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(HeaderStyle.primaryTextColor)
                 .lineLimit(1)
                 .padding(.horizontal, Spacing.xs)
-                .padding(.vertical, 6)
+                .padding(.vertical, IOSDesignTokens.Today.modeCapsuleVerticalPadding)
                 .background(HeaderStyle.capsuleFill, in: Capsule())
+                // 見た目のカプセルは小さいまま、当たり判定だけ 44pt に広げる。
+                .frame(minHeight: IOSDesignTokens.minimumTapTarget)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(L10n.tr("observation.mode.change"))
@@ -311,11 +387,7 @@ struct iOSTodayView: View {
             presentedSheet = .calendar
         } label: {
             Image(systemName: "calendar")
-                .font(.headline)
-                .frame(width: HeaderStyle.buttonGlyphSize, height: HeaderStyle.buttonGlyphSize)
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.circle)
         .accessibilityLabel(L10n.tr("日付を選択"))
     }
 
@@ -324,32 +396,33 @@ struct iOSTodayView: View {
             presentedSheet = .settings
         } label: {
             Image(systemName: "gearshape.fill")
-                .font(.headline)
-                .frame(width: HeaderStyle.buttonGlyphSize, height: HeaderStyle.buttonGlyphSize)
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.circle)
         .accessibilityLabel(L10n.tr("設定を開く"))
         .accessibilityHint(L10n.tr("アプリ全体の表示設定を変更します"))
     }
 
     private enum HeaderStyle {
         static let primaryTextColor = Color.white
-        static let secondaryTextColor = Color.white.opacity(0.72)
         static let capsuleFill = Color.white.opacity(0.14)
-        /// ガラスボタンはスタイル側で余白が付くため、グリフ枠は小さめにして全体を約 44pt の円に収める。
-        static let buttonGlyphSize: CGFloat = 28
-        static let maximumButtonTypeSize: DynamicTypeSize = .xxxLarge
+        /// 「今夜に戻る」のように目立たせたいカプセルの地色。
+        static let prominentCapsuleFill = Color.white.opacity(0.28)
     }
 
     // MARK: - 読み込み中
 
+    /// 読み込み中は内容と同じ並びの仮ブロックを置き、データ到着時に配置が動かないようにする。
     private var loadingPlaceholder: some View {
         VStack(alignment: .leading, spacing: Spacing.sm) {
             placeholderBlock(height: IOSDesignTokens.Today.loadingHeroHeight)
             placeholderBlock(height: IOSDesignTokens.Today.loadingTimelineHeight)
+                // 内容の表示時と同じ位置で下端を測り、空の背景の高さが到着時に変わらないようにする。
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.frame(in: .named(Self.scrollContentSpace)).maxY
+                } action: { bottom in
+                    skyContentBottom = bottom
+                }
             LazyVGrid(
-                columns: [GridItem(.flexible()), GridItem(.flexible())],
+                columns: summaryGridColumns,
                 spacing: IOSDesignTokens.Today.gridSpacing
             ) {
                 ForEach(0..<4, id: \.self) { _ in
@@ -357,14 +430,29 @@ struct iOSTodayView: View {
                 }
             }
         }
-        .redacted(reason: .placeholder)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(L10n.tr("読み込み中"))
     }
 
+    /// 仮ブロック。伏せ字にした見出しと値を載せ、何かが入る場所だと分かるようにする。
     private func placeholderBlock(height: CGFloat) -> some View {
-        Color.clear
-            .frame(maxWidth: .infinity)
-            .frame(height: height)
-            .cardSurface(cornerRadius: Layout.cardCornerRadius)
+        VStack(alignment: .leading, spacing: Spacing.xs) {
+            Text(verbatim: PlaceholderText.title)
+                .font(.footnote)
+            Text(verbatim: PlaceholderText.value)
+                .font(.title3)
+        }
+        .redacted(reason: .placeholder)
+        .padding(Layout.cardPadding)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .frame(height: height, alignment: .topLeading)
+        .cardSurface(cornerRadius: Layout.cardCornerRadius)
+    }
+
+    /// 伏せ字の幅を決めるためだけの文字列。表示も読み上げもされない。
+    private enum PlaceholderText {
+        static let title = "----------"
+        static let value = "------"
     }
 
     @ViewBuilder
@@ -372,14 +460,25 @@ struct iOSTodayView: View {
         switch sheet {
         case .calendar:
             NavigationStack {
-                CalendarView(
-                    selectedDate: $calendarDraftDate,
-                    timeZone: detailViewModel.selectedTimeZone,
-                    today: detailViewModel.currentObservationDate()
-                )
+                // 日付セルを 44pt にすると中サイズのシートに 6 週分が収まらない端末があるため、スクロールできるようにする。
+                ScrollView {
+                    CalendarView(
+                        selectedDate: $calendarDraftDate,
+                        timeZone: detailViewModel.selectedTimeZone,
+                        cellHeight: IOSDesignTokens.Today.calendarCellHeight,
+                        today: detailViewModel.currentObservationDate()
+                    )
+                    .padding(.horizontal, Spacing.xs)
+                }
                 .navigationTitle("日付を選択")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        // 下書きの選択を現在の観測日へ戻す。確定は「完了」で行う。
+                        Button(L10n.tr("今日")) {
+                            calendarDraftDate = detailViewModel.currentObservationDate()
+                        }
+                    }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("完了") {
                             detailViewModel.selectedDate = calendarDraftDate
@@ -391,9 +490,11 @@ struct iOSTodayView: View {
             .presentationDetents([.medium, .large])
         case .observationMode:
             NavigationStack {
-                iOSObservationModeSelectionView(observationModePreference: observationModePreference)
+                iOSObservationModeSelectionView(observationModePreference: observationModePreference) {
+                    observationModeFeedbackTrigger += 1
+                }
             }
-            .presentationDetents([.medium])
+            .presentationDetents([.medium, .large])
         case .settings:
             iOSSettingsSheetView(favoriteSyncReconciler: favoriteSyncReconciler)
         }
@@ -415,22 +516,27 @@ private extension iOSTodayView {
 private struct iOSObservationModeSelectionView: View {
     @Environment(\.dismiss) private var dismiss
     let observationModePreference: ObservationModePreference
+    /// モードを選んだ直後に呼ぶ。sheet は閉じてしまうため、触覚フィードバックは呼び出し側で鳴らす。
+    let onSelect: () -> Void
 
     var body: some View {
         List {
             ForEach(ObservationMode.allCases) { mode in
+                let isSelected = observationModePreference.mode == mode
                 Button {
                     observationModePreference.mode = mode
+                    onSelect()
                     dismiss()
                 } label: {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: Spacing.xxs) {
                         HStack(spacing: Spacing.xs) {
                             Label(L10n.tr(mode.titleKey), systemImage: mode.iconSystemName)
                                 .foregroundStyle(.primary)
                             Spacer()
-                            if observationModePreference.mode == mode {
+                            if isSelected {
                                 Image(systemName: "checkmark.circle.fill")
                                     .foregroundStyle(.tint)
+                                    .accessibilityHidden(true)
                             }
                         }
                         Text(L10n.tr(mode.descriptionKey))
@@ -438,13 +544,22 @@ private struct iOSObservationModeSelectionView: View {
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.leading)
                     }
-                    .padding(.vertical, 4)
+                    .padding(.vertical, Spacing.xxs)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
         .navigationTitle(L10n.tr("observation.mode.sectionTitle"))
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button(L10n.tr("閉じる")) {
+                    dismiss()
+                }
+            }
+        }
     }
 }
 

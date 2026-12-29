@@ -332,8 +332,141 @@ final class TonightPresentationTests: XCTestCase {
 
     func test_darkTexts_reflectSummary() {
         let timeline = makeTimeline()
-        XCTAssertEqual(timeline.darkRangeText, "20:00 〜 04:00")
-        XCTAssertEqual(timeline.darkHoursText, "\(L10n.number(8.0, fractionDigits: 1))h")
+        XCTAssertEqual(timeline.darkRangeText, L10n.format("%@ 〜 %@", "20:00", "04:00"))
+        XCTAssertEqual(timeline.darkHoursText, DisplayFormat.hours(8.0))
+        XCTAssertEqual(timeline.milkyWayRangeText, L10n.format("%@ 〜 %@", "22:00", "02:00"))
+    }
+
+    // MARK: - NightTimelineModel: 軸
+
+    /// 15 分刻みの 1 夜分。`sunsetHour`〜`sunriseHour`（観測日 0 時からの時間, 24 超は翌日）だけ太陽が沈んでいる。
+    /// 実際の計算と同じく正午から 24 時間ぶんを並べる。
+    private func makeNight(
+        date: Date = jst(2026, 12, 20),
+        sunsetHour: Double,
+        sunriseHour: Double,
+        darkStartHour: Double? = nil,
+        darkEndHour: Double? = nil
+    ) -> NightSummary {
+        let events: [AstroEvent] = (0..<96).map { step in
+            let hour = 12 + Double(step) * 0.25
+            let isNight = hour >= sunsetHour && hour < sunriseHour
+            let isDark = darkStartHour.map { hour >= $0 } == true && darkEndHour.map { hour < $0 } == true
+            return AstroEvent(
+                date: date.addingTimeInterval(hour * 3600),
+                galacticCenterAltitude: -20,
+                galacticCenterAzimuth: 190,
+                sunAltitude: isDark ? -22 : (isNight ? -8 : 20),
+                moonAltitude: -10,
+                moonPhase: 0.02
+            )
+        }
+        return NightSummary(
+            date: date,
+            location: CLLocationCoordinate2D(latitude: 60.17, longitude: 24.94),
+            events: events,
+            viewingWindows: [],
+            moonPhaseAtMidnight: 0.02,
+            timeZoneIdentifier: tokyoTimeZone.identifier
+        )
+    }
+
+    /// 高緯度の冬（日没 15:20、日の出 09:10）: 軸は 15:00〜翌 10:00 に広がり、薄明が両端に見える。
+    func test_axis_followsSunsetAndSunriseOnLongWinterNight() throws {
+        let date = jst(2026, 12, 20)
+        let summary = makeNight(date: date, sunsetHour: 15.25, sunriseHour: 33.25, darkStartHour: 17.75, darkEndHour: 31.0)
+        let timeline = makeTimeline(summary: summary)
+
+        XCTAssertEqual(timeline.axisStart, jst(2026, 12, 20, 15))
+        XCTAssertEqual(timeline.axisEnd, jst(2026, 12, 21, 10))
+        XCTAssertEqual(timeline.axisStartText, "15:00")
+        XCTAssertEqual(timeline.axisEndText, "10:00")
+
+        // 19 時間の軸は 4 時間刻み（16・20・0・4・8 時）。
+        XCTAssertEqual(timeline.tickLabels.map(\.text), ["16:00", "20:00", "00:00", "04:00", "08:00"])
+        XCTAssertEqual(timeline.tickLabels.first?.fraction ?? -1, 1.0 / 19.0, accuracy: 0.0001)
+
+        let dark = try XCTUnwrap(timeline.darkSegment)
+        XCTAssertEqual(dark.startFraction, 2.75 / 19.0, accuracy: 0.0001)   // 17:45
+        XCTAssertEqual(dark.endFraction, 16.0 / 19.0, accuracy: 0.0001)     // 翌 07:00
+        XCTAssertEqual(timeline.twilightSegments.count, 2, "暗夜の前後に薄明帯が残る")
+    }
+
+    /// 高緯度の夏（日没 22:40、日の出 03:50）: 軸は 22:00〜翌 04:00 に縮み、1 時間刻みではなく 2 時間刻みになる。
+    func test_axis_shrinksOnShortSummerNight() {
+        let summary = makeNight(date: jst(2026, 6, 20), sunsetHour: 22.75, sunriseHour: 27.75)
+        let timeline = makeTimeline(summary: summary)
+
+        XCTAssertEqual(timeline.axisStart, jst(2026, 6, 20, 22))
+        XCTAssertEqual(timeline.axisEnd, jst(2026, 6, 21, 4))
+        XCTAssertEqual(timeline.tickLabels.map(\.text), ["22:00", "00:00", "02:00", "04:00"])
+    }
+
+    /// 太陽が沈まない夜は、従来どおり 18:00〜翌 06:00 を軸にする。
+    func test_axis_fallsBackWhenSunNeverSets() {
+        let summary = makeNight(date: jst(2026, 6, 20), sunsetHour: 99, sunriseHour: 99)
+        let timeline = makeTimeline(summary: summary)
+
+        XCTAssertEqual(timeline.axisStart, jst(2026, 6, 20, 18))
+        XCTAssertEqual(timeline.axisEnd, jst(2026, 6, 21, 6))
+    }
+
+    func test_axis_usesExplicitHoursWhenGiven() {
+        let summary = makeNight(sunsetHour: 15.25, sunriseHour: 33.25)
+        let timeline = NightTimelineModel(summary: summary, nighttimeHours: [], axisStartHour: 18, axisEndHour: 6)
+
+        XCTAssertEqual(timeline.axisStart, jst(2026, 12, 20, 18))
+        XCTAssertEqual(timeline.axisEnd, jst(2026, 12, 21, 6))
+    }
+
+    func test_tickStepHours_keepsAtMostFiveIntervals() {
+        XCTAssertEqual(NightTimelineModel.tickStepHours(totalSeconds: 4 * 3600), 1)
+        XCTAssertEqual(NightTimelineModel.tickStepHours(totalSeconds: 6 * 3600), 2)
+        XCTAssertEqual(NightTimelineModel.tickStepHours(totalSeconds: 12 * 3600), 3)
+        XCTAssertEqual(NightTimelineModel.tickStepHours(totalSeconds: 15 * 3600), 3)
+        XCTAssertEqual(NightTimelineModel.tickStepHours(totalSeconds: 19 * 3600), 4)
+        XCTAssertEqual(NightTimelineModel.tickStepHours(totalSeconds: 24 * 3600), 6)
+    }
+
+    // MARK: - NightTimelineModel: 雲ストリップ
+
+    /// 予報が 23 時からしか無い夜は、18〜22:30 を塗らずに空けておく。
+    func test_cloudSegments_doNotExtendBeyondForecastHours() {
+        let hours = [
+            makeHour(jst(2026, 8, 12, 23), cloudCover: 30),
+            makeHour(jst(2026, 8, 13, 0), cloudCover: 60, precipitation: 0.4)
+        ]
+        let segments = makeTimeline(nighttimeHours: hours).cloudSegments
+
+        XCTAssertEqual(segments.count, 2)
+        XCTAssertEqual(segments[0].start, 4.5 / 12.0, accuracy: 0.0001)   // 22:30
+        XCTAssertEqual(segments[0].end, 5.5 / 12.0, accuracy: 0.0001)     // 23:30
+        XCTAssertEqual(segments[1].start, 5.5 / 12.0, accuracy: 0.0001)
+        XCTAssertEqual(segments[1].end, 6.5 / 12.0, accuracy: 0.0001)     // 00:30
+        XCTAssertEqual(segments.map(\.cloudCoverPercent), [30, 60])
+        XCTAssertEqual(segments[1].precipitationMM, 0.4, accuracy: 0.0001)
+    }
+
+    /// 軸の両端のサンプルは軸の内側だけを覆い、予報が欠けた時間は隙間のまま残す。
+    func test_cloudSegments_clampToAxisAndLeaveGaps() {
+        let hours = [
+            makeHour(jst(2026, 8, 12, 18), cloudCover: 10),
+            makeHour(jst(2026, 8, 12, 21), cloudCover: 20),
+            makeHour(jst(2026, 8, 13, 6), cloudCover: 30)
+        ]
+        let segments = makeTimeline(nighttimeHours: hours).cloudSegments
+
+        XCTAssertEqual(segments.count, 3)
+        XCTAssertEqual(segments[0].start, 0, accuracy: 0.0001)
+        XCTAssertEqual(segments[0].end, 0.5 / 12.0, accuracy: 0.0001)     // 18:30
+        XCTAssertEqual(segments[1].start, 2.5 / 12.0, accuracy: 0.0001)   // 20:30（18:30〜20:30 は隙間）
+        XCTAssertEqual(segments[1].end, 3.5 / 12.0, accuracy: 0.0001)
+        XCTAssertEqual(segments[2].start, 11.5 / 12.0, accuracy: 0.0001)
+        XCTAssertEqual(segments[2].end, 1, accuracy: 0.0001)
+    }
+
+    func test_cloudSegments_areEmptyWithoutForecast() {
+        XCTAssertTrue(makeTimeline().cloudSegments.isEmpty)
     }
 
     /// 高緯度の夏など、天文薄明が深夜 0 時以降に始まる夜でも暗夜区間を描画できる。
@@ -345,7 +478,7 @@ final class TonightPresentationTests: XCTestCase {
         let dark = try XCTUnwrap(timeline.darkSegment)
         XCTAssertEqual(dark.startFraction, 7.0 / 12.0, accuracy: 0.0001)   // 翌 01:00
         XCTAssertEqual(dark.endFraction, 10.0 / 12.0, accuracy: 0.0001)    // 翌 04:00
-        XCTAssertEqual(timeline.darkRangeText, "01:00 〜 04:00")
+        XCTAssertEqual(timeline.darkRangeText, L10n.format("%@ 〜 %@", "01:00", "04:00"))
     }
 
     // MARK: - BestNightPicker
@@ -417,7 +550,7 @@ final class TonightPresentationTests: XCTestCase {
         let pick = try XCTUnwrap(BestNightPicker.pick(nights: nights, referenceDate: referenceDate))
 
         XCTAssertEqual(pick.summary.date, clearDate, "同点なら観測可能時間が長い夜を選ぶ")
-        XCTAssertEqual(pick.windowText, "20:00〜04:00")
+        XCTAssertEqual(pick.windowText, L10n.format("%@ 〜 %@", "20:00", "04:00"))
     }
 
     func test_pick_breaksRemainingTieByEarlierDate() throws {
@@ -431,7 +564,7 @@ final class TonightPresentationTests: XCTestCase {
     func test_reasonText_includesCloudCoverOnlyWithReliableWeather() throws {
         let date = jst(2026, 8, 12)
         let weather = makeCoveringWeather(date: date, cloudCover: 5)
-        let darkHours = L10n.number(8.0, fractionDigits: 1)
+        let darkHours = DisplayFormat.hours(8.0)
 
         let reliable = try XCTUnwrap(
             BestNightPicker.pick(
@@ -439,7 +572,7 @@ final class TonightPresentationTests: XCTestCase {
                 referenceDate: referenceDate
             )
         )
-        XCTAssertEqual(reliable.reasonText, L10n.format("雲量%@・暗夜%@h", L10n.percent(5), darkHours))
+        XCTAssertEqual(reliable.reasonText, L10n.format("雲量%@・暗夜%@", L10n.percent(5), darkHours))
 
         let unreliable = try XCTUnwrap(
             BestNightPicker.pick(
@@ -447,7 +580,7 @@ final class TonightPresentationTests: XCTestCase {
                 referenceDate: referenceDate
             )
         )
-        XCTAssertEqual(unreliable.reasonText, L10n.format("暗夜%@h", darkHours))
+        XCTAssertEqual(unreliable.reasonText, L10n.format("暗夜%@", darkHours))
     }
 
     func test_isWorthHighlighting_trueForFairOrBetter() throws {

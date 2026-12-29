@@ -286,13 +286,19 @@ struct GnomonicProjectionMath {
 
     // MARK: - Drag
 
+    /// ドラッグの方位補正に使う cos(高度) の下限（高度 約 78° 相当）。
+    static let minimumDragCosAltitude = 0.2
+
     static func adjustedCenter(
         altitude: Double,
         azimuth: Double,
         translation: CGSize,
         scale: Double
     ) -> (alt: Double, az: Double) {
-        let yawRad   = atan2(translation.width,  scale)
+        // 方位角 1° が画面上で占める幅は cos(高度) に比例して縮むため、その分だけ方位の回転を増やす。
+        // 補正しないと高度 60° では指の半分しか空が動かない。天頂付近は回りすぎないよう下限を設ける。
+        let cosAltitude = max(cos(altitude * .pi / 180), minimumDragCosAltitude)
+        let yawRad   = atan2(translation.width,  scale) / cosAltitude
         let pitchRad = atan2(translation.height, scale)
 
         var alt = altitude + pitchRad * 180 / .pi

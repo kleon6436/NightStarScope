@@ -327,8 +327,6 @@ final class LightPollutionTileService: @unchecked Sendable {
 @Observable
 final class LightPollutionService: LightPollutionProviding {
     private enum Constants {
-        /// 同一座標とみなすキャッシュ半径（度）≈ 5 km
-        static let cacheRadiusDegrees = 0.05
         /// Falchi World Atlas 2015 の収録緯度範囲。範囲外は 0 埋めのため Bortle 1 と誤判定される。
         static let coveredLatitudeRange: ClosedRange<Double> = -60.0...75.0
     }
@@ -338,8 +336,6 @@ final class LightPollutionService: LightPollutionProviding {
         let bortleClass: Double?
         let fetchFailed: Bool
         var isOutOfCoverage = false
-        let lastFetchedCoordinate: (lat: Double, lon: Double)?
-        let fetchedAt: Date
     }
 
     var bortleClass: Double?
@@ -347,7 +343,6 @@ final class LightPollutionService: LightPollutionProviding {
     var fetchFailed = false
     var isOutOfCoverage = false
 
-    @ObservationIgnored private var lastFetchResult: FetchResult?
     /// 取得の世代。観測地変更や新しい取得で進め、待機中だった古い取得の結果を反映しないために使う。
     @ObservationIgnored private var fetchGeneration = 0
 
@@ -394,40 +389,16 @@ final class LightPollutionService: LightPollutionProviding {
     }
 
     /// 取得可否だけを返すスナップショット版。
+    /// - Note: 近い座標の結果は使い回さない。グリッドは 0.1 度刻みの補間で参照は一瞬で終わり、
+    ///   使い回すと数 km 先の暗い地点に街の値が出て、ダッシュボードやお気に入りの値と食い違う。
     func fetchSnapshot(latitude: Double, longitude: Double) async -> FetchResult {
-        // 同じ座標（0.05度以内 ≈ 5km）では再取得しない（光害は静的データ）
-        let cacheTTL: TimeInterval = 3600
-        if let lastFetchResult,
-           let last = lastFetchResult.lastFetchedCoordinate,
-           Date().timeIntervalSince(lastFetchResult.fetchedAt) < cacheTTL,
-           abs(last.lat - latitude) <= Constants.cacheRadiusDegrees,
-           abs(last.lon - longitude) <= Constants.cacheRadiusDegrees {
-            return lastFetchResult
-        }
-
         do {
             let bortle = try await fetchBortle(latitude: latitude, longitude: longitude)
-            return FetchResult(
-                bortleClass: bortle,
-                fetchFailed: false,
-                lastFetchedCoordinate: (latitude, longitude),
-                fetchedAt: Date()
-            )
+            return FetchResult(bortleClass: bortle, fetchFailed: false)
         } catch LightPollutionServiceError.outOfCoverage {
-            return FetchResult(
-                bortleClass: nil,
-                fetchFailed: false,
-                isOutOfCoverage: true,
-                lastFetchedCoordinate: (latitude, longitude),
-                fetchedAt: Date()
-            )
+            return FetchResult(bortleClass: nil, fetchFailed: false, isOutOfCoverage: true)
         } catch {
-            return FetchResult(
-                bortleClass: nil,
-                fetchFailed: true,
-                lastFetchedCoordinate: (latitude, longitude),
-                fetchedAt: Date()
-            )
+            return FetchResult(bortleClass: nil, fetchFailed: true)
         }
     }
 
@@ -436,7 +407,6 @@ final class LightPollutionService: LightPollutionProviding {
         bortleClass = result.bortleClass
         fetchFailed = result.fetchFailed
         isOutOfCoverage = result.isOutOfCoverage
-        lastFetchResult = result
         isLoading = false
     }
 

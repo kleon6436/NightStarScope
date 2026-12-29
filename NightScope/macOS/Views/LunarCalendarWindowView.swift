@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 
 /// macOS の月齢カレンダーウィンドウ。左にグリッド、右に選んだ夜の詳細を置く。
 struct LunarCalendarWindowView: View {
@@ -30,21 +29,13 @@ struct LunarCalendarWindowView: View {
             .frame(width: 240)
             .padding([.top, .trailing], Spacing.md)
         }
-        .frame(minWidth: 640, minHeight: 520)
+        .frame(minWidth: LayoutMacOS.lunarCalendarMinWidth, minHeight: LayoutMacOS.lunarCalendarMinHeight)
         .navigationTitle(L10n.tr("月齢カレンダー"))
     }
 
     private func openNight(_ night: Date) {
         viewModel.openNight(night)
-        // WindowGroup への openWindow は毎回新しいウィンドウを作るため、既存の主ウィンドウがあれば前面に出すだけにする。
-        if let mainWindow = NSApp.windows.first(where: { Self.isMainWindow(identifier: $0.identifier?.rawValue) }) {
-            if mainWindow.isMiniaturized {
-                mainWindow.deminiaturize(nil)
-            }
-            mainWindow.makeKeyAndOrderFront(nil)
-        } else {
-            openWindow(id: Self.mainWindowID)
-        }
+        MainWindowActivator.bringToFront(openWindow: openWindow)
     }
 
     /// SwiftUI は WindowGroup(id:) のウィンドウに「<id>-AppWindow-<連番>」形式の識別子を付ける。

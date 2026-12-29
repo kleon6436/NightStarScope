@@ -10,15 +10,16 @@ struct DetailView: View {
     @State private var starGazingIndexCardViewModel: StarGazingIndexCardViewModel
     @State private var nightWeatherCardViewModel: NightWeatherCardViewModel
     @State private var upcomingGridViewModel: UpcomingNightsGridViewModel
-    @Bindable var starMapViewModel: StarMapViewModel
+    /// ヒーロー帯の実測の高さ。縦積みに切り替わっても空のグラデーションで覆えるようにする。
+    @State private var heroBandHeight: CGFloat = 0
+    /// ツールバー背景を隠しているぶん、上端の安全領域も空で覆う。
+    @State private var topSafeAreaInset: CGFloat = 0
 
     init(
         viewModel: DetailViewModel,
-        starMapViewModel: StarMapViewModel,
         observationModePreference: ObservationModePreference
     ) {
         self.viewModel = viewModel
-        self.starMapViewModel = starMapViewModel
         self.observationModePreference = observationModePreference
         _starGazingIndexCardViewModel = State(
             wrappedValue: StarGazingIndexCardViewModel(
@@ -31,12 +32,10 @@ struct DetailView: View {
 
     var body: some View {
         Group {
-            if let summary = viewModel.nightSummary {
-                detailContent(summary: summary)
-            } else if viewModel.isCalculating {
-                loadingContent
-            } else {
+            if viewModel.nightSummary == nil && !viewModel.isCalculating {
                 emptyContent
+            } else {
+                detailContent(summary: viewModel.nightSummary)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -46,15 +45,7 @@ struct DetailView: View {
         .toolbar {
             toolbarContent
         }
-        .sheet(isPresented: $starMapViewModel.isStarMapOpen) {
-            MacStarMapSheet(viewModel: starMapViewModel)
-        }
-        .onChange(of: starMapViewModel.isStarMapOpen) { _, isOpen in
-            if isOpen {
-                starMapViewModel.activatePresentationIfNeeded()
-                starMapViewModel.syncWithSelectedDate()
-            }
-        }
+        .focusedSceneValue(\.showStarMapAction, availableShowStarMapAction)
         .overlay(alignment: .bottom) {
             DetailErrorOverlay(
                 weatherErrorMessage: viewModel.weatherErrorMessage,
@@ -67,29 +58,45 @@ struct DetailView: View {
         .animation(reduceMotion ? .none : .standard, value: viewModel.hasLightPollutionError)
     }
 
-    private func detailContent(summary: NightSummary) -> some View {
+    /// 当夜の詳細。計算中で当夜の集計がまだ無い間（観測地の変更直後など）も同じ ScrollView を使い、
+    /// ヒーロー帯と要約カードだけをプレースホルダにする。ビューを差し替えるとスクロール位置と予報表が失われる。
+    private func detailContent(summary: NightSummary?) -> some View {
         let weather = viewModel.currentWeather
+        let displayedSummary = summary ?? .placeholder
+        let isPlaceholder = summary == nil
         return skyBackdrop {
             ScrollView {
                 VStack(alignment: .leading, spacing: Spacing.md) {
-                    heroBand(summary: summary, weather: weather)
-                    summarySection(
-                        summary: summary,
-                        weather: weather,
-                        isWeatherLoading: viewModel.isWeatherLoading
-                    )
+                    Group {
+                        heroBand(summary: displayedSummary, weather: weather)
+                            .onGeometryChange(for: CGFloat.self) { proxy in
+                                proxy.size.height
+                            } action: { height in
+                                heroBandHeight = height
+                            }
+                        summarySection(
+                            summary: displayedSummary,
+                            weather: weather,
+                            isWeatherLoading: viewModel.isWeatherLoading
+                        )
+                    }
+                    .redacted(reason: isPlaceholder ? .placeholder : [])
+                    // 仮の値を読み上げさせない。計算中であることはツールバーの進行表示が伝える。
+                    .accessibilityHidden(isPlaceholder)
                     UpcomingNightsGrid(viewModel: upcomingGridViewModel)
                     MeteorShowerCalendarView(
                         selectedDate: viewModel.selectedDate,
                         timeZone: viewModel.selectedTimeZone,
                         today: viewModel.currentObservationDate()
                     )
-                    PlanetVisibilityView(
-                        selectedDate: viewModel.selectedDate,
-                        location: summary.location,
-                        timeZone: viewModel.selectedTimeZone,
-                        isTonight: isSelectedNightTonight
-                    )
+                    if let summary {
+                        PlanetVisibilityView(
+                            selectedDate: viewModel.selectedDate,
+                            location: summary.location,
+                            timeZone: viewModel.selectedTimeZone,
+                            isTonight: isSelectedNightTonight
+                        )
+                    }
                 }
                 .padding(Spacing.md)
             }
@@ -105,25 +112,6 @@ struct DetailView: View {
         )
     }
 
-    private var loadingContent: some View {
-        let weather = viewModel.currentWeather
-        return skyBackdrop {
-            ScrollView {
-                VStack(alignment: .leading, spacing: Spacing.md) {
-                    heroBand(summary: .placeholder, weather: weather)
-                    summarySection(
-                        summary: .placeholder,
-                        weather: weather,
-                        isWeatherLoading: viewModel.isWeatherLoading
-                    )
-                }
-                .padding(Spacing.md)
-                .redacted(reason: .placeholder)
-            }
-        }
-        .accessibilityLabel(L10n.tr("星空データを計算中"))
-    }
-
     private var emptyContent: some View {
         ContentUnavailableView(
             "データがありません",
@@ -136,11 +124,37 @@ struct DetailView: View {
     /// ツールバー背景を隠しているため、上端の安全領域まで伸ばして地続きに見せる。
     private func skyBackdrop<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         ZStack(alignment: .top) {
-            SkyGradientBackground(height: HeroLayout.backgroundHeight)
+            SkyGradientBackground(height: skyBackgroundHeight)
                 .backgroundExtensionEffect()
                 .ignoresSafeArea(.container, edges: .top)
             content()
         }
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.safeAreaInsets.top
+        } action: { inset in
+            topSafeAreaInset = inset
+        }
+    }
+
+    /// ヒーロー帯の文字は白なので、帯の下端までを暗い空で覆える高さにする。
+    private var skyBackgroundHeight: CGFloat {
+        max(
+            HeroLayout.backgroundHeight,
+            SkyGradientBackground.height(
+                coveringContentHeight: topSafeAreaInset + Spacing.md + heroBandHeight
+            )
+        )
+    }
+
+    /// メニューへ公開する「星空マップを表示」。ツールバーのボタンと同じく計算中は無効にする。
+    private var availableShowStarMapAction: (() -> Void)? {
+        guard !viewModel.isCalculating else { return nil }
+        let openWindow = openWindow
+        return { openWindow(id: StarMapWindowView.windowID) }
+    }
+
+    private func showStarMap() {
+        openWindow(id: StarMapWindowView.windowID)
     }
 
     // MARK: - Toolbar
@@ -175,9 +189,7 @@ struct DetailView: View {
     }
 
     private var starMapButton: some View {
-        Button {
-            starMapViewModel.isStarMapOpen = true
-        } label: {
+        Button(action: showStarMap) {
             Label("星空マップ", systemImage: AppIcons.Astronomy.sparkles)
         }
         .disabled(viewModel.isCalculating)
@@ -207,7 +219,7 @@ struct DetailView: View {
 
     private var dashboardButton: some View {
         Button {
-            openWindow(id: "dashboard")
+            openWindow(id: DashboardWindowView.windowID)
         } label: {
             Label(L10n.tr("複数地点ダッシュボード"), systemImage: "square.grid.2x2")
         }
@@ -221,6 +233,10 @@ struct DetailView: View {
             Text(viewModel.locationName)
                 .font(.headline)
                 .lineLimit(1)
+                .truncationMode(.tail)
+                // 長い地名でツールバーのボタンが押し出されないよう、幅に上限を置く。
+                .frame(maxWidth: LayoutMacOS.toolbarLocationNameMaxWidth)
+                .help(viewModel.locationName)
             Text(
                 DateFormatters.yearMonthDayWeekdayString(
                     from: viewModel.displayedDate,
@@ -237,11 +253,12 @@ struct DetailView: View {
                     .lineLimit(1)
                     .accessibilityLabel(viewModel.currentTemperatureAccessibilityLabel ?? temperatureText)
             }
-            if viewModel.isCalculating {
-                ProgressView()
-                    .controlSize(.small)
-                    .accessibilityLabel(L10n.tr("右側の情報を更新中"))
-            }
+            // 出し入れすると中央のタイトルが左右に動くため、常に場所を取っておく。
+            ProgressView()
+                .controlSize(.small)
+                .opacity(viewModel.isCalculating ? 1 : 0)
+                .accessibilityLabel(L10n.tr("右側の情報を更新中"))
+                .accessibilityHidden(!viewModel.isCalculating)
         }
         .fixedSize(horizontal: true, vertical: false)
         .padding(.horizontal, Spacing.sm)
@@ -401,8 +418,10 @@ private struct MacSummaryCardsWrapped: View {
 
     var body: some View {
         LazyVGrid(
+            // 4 列に収まらない幅では 2×2 にそろえる。幅任せに折り返すと 3 枚 + 1 枚の半端な並びになる。
             columns: [
-                GridItem(.adaptive(minimum: MacSummaryCardLayout.minimumWidth), spacing: Spacing.xs)
+                GridItem(.flexible(minimum: MacSummaryCardLayout.minimumWidth), spacing: Spacing.xs),
+                GridItem(.flexible(minimum: MacSummaryCardLayout.minimumWidth), spacing: Spacing.xs)
             ],
             alignment: .leading,
             spacing: Spacing.xs
@@ -423,54 +442,87 @@ private struct MacSummaryCardsWrapped: View {
     }
 }
 
-private struct MacStarMapSheet: View {
+/// ポインタ位置の控え。動くたびにウィンドウを再描画しないよう、観測対象にしない参照型で持つ。
+@MainActor
+private final class StarMapPointerTracker {
+    var location: CGPoint?
+}
+
+/// 星空マップの macOS ウィンドウ本体。キャンバスの下に時刻操作と状態表示をまとめる。
+struct StarMapWindowView: View {
     var viewModel: StarMapViewModel
 
+    static let windowID = "starMap"
+
     @State private var selectedStar: StarPosition?
+    @State private var pointerTracker = StarMapPointerTracker()
+    /// 選んだ天体のキャンバス上の位置。ポップオーバーの矢印をここへ向ける。
+    @State private var selectedStarPoint: CGPoint?
 
     var body: some View {
         VStack(spacing: 0) {
-            headerSection
-
             StarMapCanvasView(viewModel: viewModel) { star in
+                selectedStarPoint = pointerTracker.location
                 selectedStar = star
             }
-            .frame(minWidth: StarMapLayout.canvasMinWidth, minHeight: StarMapLayout.canvasMinHeight)
-            .popover(item: $selectedStar) { star in
+            .frame(
+                minWidth: LayoutMacOS.starMapWindowMinWidth,
+                minHeight: LayoutMacOS.starMapCanvasMinHeight
+            )
+            .onContinuousHover(coordinateSpace: .local) { phase in
+                if case .active(let location) = phase {
+                    pointerTracker.location = location
+                }
+            }
+            .popover(item: $selectedStar, attachmentAnchor: popoverAttachmentAnchor) { star in
                 StarInfoMacView(starPosition: star)
+            }
+            // 恒星は従来どおりポップオーバー、惑星・月・放射点・銀河系中心は左下のカードで示す。
+            .overlay(alignment: .bottomLeading) {
+                if let object = viewModel.selectedObject, object.kind != .star {
+                    StarMapSelectionInfoView(object: object) {
+                        viewModel.clearSelection()
+                    }
+                    .padding(Spacing.xs)
+                    .frame(maxWidth: LayoutMacOS.starMapSelectionCardMaxWidth)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Layout.innerCornerRadius))
+                    .padding(Spacing.sm)
+                    .environment(\.colorScheme, .dark)
+                    .transition(.opacity)
+                }
+            }
+            .animation(.standard, value: viewModel.selectionTarget)
+            // ポップオーバーを閉じたら、星に残る選択リングも外す。
+            .onChange(of: selectedStar?.id) { _, starID in
+                if starID == nil, viewModel.selectedObject?.kind == .star {
+                    viewModel.clearSelection()
+                }
             }
 
             Divider()
             bottomBar
         }
-        .frame(minWidth: StarMapLayout.sheetMinWidth, minHeight: StarMapLayout.sheetMinHeight)
+        .frame(minWidth: LayoutMacOS.starMapWindowMinWidth, minHeight: LayoutMacOS.starMapWindowMinHeight)
+        .navigationTitle(L10n.tr("星空マップ"))
+        // ウィンドウが出ている間だけ、サイドバー地図の視野オーバーレイを有効にする。
+        .onAppear {
+            viewModel.isStarMapOpen = true
+            viewModel.activatePresentationIfNeeded()
+            viewModel.syncWithSelectedDate()
+        }
         .onDisappear {
             selectedStar = nil
+            viewModel.isStarMapOpen = false
         }
     }
 
-    private var headerSection: some View {
-        HStack {
-            Text("星空マップ")
-                .font(.title3)
-                .fontWeight(.semibold)
-
-            Spacer()
-
-            Button(action: closeSheet) {
-                Image(systemName: "xmark.circle.fill")
-                    .font(.title3)
-                    .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(L10n.tr("星空マップを閉じる"))
-        }
-        .padding(.horizontal, Spacing.sm)
-        .padding(.top, Spacing.sm)
-        .padding(.bottom, Spacing.sm)
+    /// クリックした位置が分かればそこへ、分からなければキャンバス全体へポップオーバーを付ける。
+    private var popoverAttachmentAnchor: PopoverAttachmentAnchor {
+        guard let point = selectedStarPoint else { return .rect(.bounds) }
+        return .rect(.rect(CGRect(origin: point, size: .zero)))
     }
 
-    /// ステータスと操作を 1 本にまとめたシート下部のバー。
+    /// ステータスと操作を 1 本にまとめたウィンドウ下部のバー。
     private var bottomBar: some View {
         VStack(spacing: Spacing.xs) {
             controlRow
@@ -487,7 +539,7 @@ private struct MacStarMapSheet: View {
                 .font(.title2.weight(.semibold))
                 .monospacedDigit()
 
-            DatePicker("", selection: observationDateBinding, displayedComponents: [.date])
+            DatePicker(L10n.tr("観測日"), selection: observationDateBinding, displayedComponents: [.date])
                 .labelsHidden()
                 .datePickerStyle(.compact)
                 // 観測日は観測地のタイムゾーン基準の暦日なので、端末ではなく観測地のタイムゾーンで表示・選択する。
@@ -508,6 +560,7 @@ private struct MacStarMapSheet: View {
             .controlSize(.small)
             .buttonBorderShape(.capsule)
             .frame(height: StarMapLayout.macControlRowHeight)
+            .help(L10n.tr("現在時刻に戻す"))
 
             Button(action: viewModel.resetToNorth) {
                 Text("北を向く")
@@ -549,10 +602,6 @@ private struct MacStarMapSheet: View {
         }
     }
 
-    private func closeSheet() {
-        viewModel.isStarMapOpen = false
-    }
-
     private var timeSliderBinding: Binding<Double> {
         Binding(
             get: { viewModel.timeSliderMinutes },
@@ -577,11 +626,23 @@ private struct MacStarMapSheet: View {
 }
 
 /// 方位・仰角・視野・地形・月・流星群のチップ列。
-/// 視点（方位・仰角・視野）はパン・ズームで高頻度に変わるため、シート全体ではなくこのビューだけが追跡する。
+/// 視点（方位・仰角・視野）はパン・ズームで高頻度に変わるため、ウィンドウ全体ではなくこのビューだけが追跡する。
 private struct MacStarMapStatusChips: View {
     let viewModel: StarMapViewModel
 
     var body: some View {
+        // 幅が足りないときは、視点に関係の薄いチップから順に外す。
+        ViewThatFits(in: .horizontal) {
+            chipRow(showsMeteor: true, showsMoon: true, showsTerrain: true)
+            chipRow(showsMeteor: false, showsMoon: true, showsTerrain: true)
+            chipRow(showsMeteor: false, showsMoon: false, showsTerrain: true)
+            chipRow(showsMeteor: false, showsMoon: false, showsTerrain: false)
+        }
+        .lineLimit(1)
+        .layoutPriority(-1)
+    }
+
+    private func chipRow(showsMeteor: Bool, showsMoon: Bool, showsTerrain: Bool) -> some View {
         HStack(spacing: StarMapLayout.macStatusChipSpacing) {
             statusChip(
                 systemImage: "location.north.circle",
@@ -602,14 +663,16 @@ private struct MacStarMapStatusChips: View {
                 tint: .secondary
             )
 
-            statusChip(
-                systemImage: viewModel.terrainFetchState.systemImageName,
-                text: viewModel.terrainFetchState.statusText,
-                tint: terrainStatusColor
-            )
-            .accessibilityLabel(L10n.format("地形データ状態: %@", viewModel.terrainFetchState.statusText))
+            if showsTerrain {
+                statusChip(
+                    systemImage: viewModel.terrainFetchState.systemImageName,
+                    text: viewModel.terrainFetchState.statusText,
+                    tint: terrainStatusColor
+                )
+                .accessibilityLabel(L10n.format("地形データ状態: %@", viewModel.terrainFetchState.statusText))
+            }
 
-            if viewModel.moonAltitude > 0 {
+            if showsMoon, viewModel.moonAltitude > 0 {
                 statusChip(
                     systemImage: "moon.fill",
                     text: L10n.format("月 %.0f°", viewModel.moonAltitude),
@@ -617,7 +680,7 @@ private struct MacStarMapStatusChips: View {
                 )
             }
 
-            if let meteorStatus {
+            if showsMeteor, let meteorStatus {
                 statusChip(
                     systemImage: AppIcons.Astronomy.sparkles,
                     text: meteorStatus.text,
@@ -625,8 +688,6 @@ private struct MacStarMapStatusChips: View {
                 )
             }
         }
-        .lineLimit(1)
-        .layoutPriority(-1)
     }
 
     private func statusChip(systemImage: String, text: String, tint: Color) -> some View {

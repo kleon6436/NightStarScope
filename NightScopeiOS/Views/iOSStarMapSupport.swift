@@ -38,26 +38,27 @@ struct iOSStarMapHeaderOverlay: View {
     let onToggleCameraBackground: () -> Void
     let onToggleGyroMode: () -> Void
     let onOpenSettings: () -> Void
+    /// 表示中の案内をユーザーが閉じられるときに渡す。nil なら閉じるボタンを出さない。
+    var onDismissNotice: (() -> Void)? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
+    /// 星空やカメラ映像の上に載せる補助テキストの色。「コントラストを上げる」では不透明の白にする。
+    private var secondaryTextColor: Color {
+        colorSchemeContrast == .increased
+            ? .white
+            : .white.opacity(IOSDesignTokens.Header.secondaryTextOpacity)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.xs) {
             iOSTabHeaderView(
                 title: L10n.tr("星空"),
                 titleColor: .white,
-                subtitleColor: .white.opacity(0.75),
+                subtitleColor: secondaryTextColor,
                 horizontalPadding: Spacing.xs
             ) {
-                VStack(alignment: .leading, spacing: Spacing.xxs) {
-                    HStack(spacing: Spacing.xs) {
-                        Image(systemName: "sparkles")
-                            .font(.subheadline)
-                        Text("星空を表示")
-                            .font(.subheadline)
-                            .lineLimit(1)
-                    }
-                    terrainStatusLabel
-                }
+                terrainStatusLabel
             } trailing: {
                 GlassEffectContainer {
                     HStack(spacing: Spacing.xs) {
@@ -69,7 +70,12 @@ struct iOSStarMapHeaderOverlay: View {
             }
 
             if let notice = controlState.displayedCameraNotice {
-                iOSStarMapNoticeCard(notice: notice, onOpenSettings: onOpenSettings)
+                iOSStarMapNoticeCard(
+                    notice: notice,
+                    secondaryTextColor: secondaryTextColor,
+                    onOpenSettings: onOpenSettings,
+                    onDismiss: onDismissNotice
+                )
             }
         }
     }
@@ -91,14 +97,9 @@ struct iOSStarMapHeaderOverlay: View {
     private var displaySettingsButton: some View {
         Button(action: onOpenDisplaySettings) {
             Image(systemName: "slider.horizontal.3")
-                .font(.headline)
-                .frame(
-                    width: IOSDesignTokens.StarMap.minimumTapTarget,
-                    height: IOSDesignTokens.StarMap.minimumTapTarget
-                )
+                .iOSHeaderButtonGlyph()
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.circle)
+        .iOSHeaderGlassButtonStyle()
         .help(L10n.tr("星空の表示設定を開く"))
         .accessibilityLabel(L10n.tr("星空の表示設定"))
         .accessibilityValue(
@@ -122,8 +123,7 @@ struct iOSStarMapHeaderOverlay: View {
                 isActive: controlState.isCameraBackgroundVisible
             )
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.circle)
+        .iOSHeaderGlassButtonStyle()
         .help(controlState.cameraButtonHelpText)
         .accessibilityLabel(
             controlState.isCameraBackgroundVisible
@@ -142,25 +142,22 @@ struct iOSStarMapHeaderOverlay: View {
                 isActive: controlState.isGyroMode
             )
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.circle)
+        .iOSHeaderGlassButtonStyle()
         .help(controlState.isGyroMode ? L10n.tr("タッチ操作に切り替える") : L10n.tr("ジャイロ操作に切り替える"))
         .accessibilityLabel(
             controlState.isGyroMode
                 ? L10n.tr("タッチ操作に切り替える")
                 : L10n.tr("ジャイロ操作に切り替える")
         )
-        .disabled(!controlState.canEnableGyroMode)
+        .accessibilityHint(
+            controlState.canEnableGyroMode ? "" : L10n.tr("この端末ではモーションセンサーを利用できません")
+        )
     }
 
     @ViewBuilder
     private func toggleIcon(systemName: String, isActive: Bool) -> some View {
         let icon = Image(systemName: systemName)
-            .font(.headline)
-            .frame(
-                width: IOSDesignTokens.StarMap.minimumTapTarget,
-                height: IOSDesignTokens.StarMap.minimumTapTarget
-            )
+            .iOSHeaderButtonGlyph()
 
         if reduceMotion {
             icon
@@ -202,23 +199,43 @@ struct iOSStarMapDisplaySettingsSheetView: View {
     }
 }
 
-/// カメラ関連の注意メッセージを表示するカード。
+/// カメラやモーションセンサーの注意メッセージを表示するカード。
 private struct iOSStarMapNoticeCard: View {
     let notice: CameraNotice
+    let secondaryTextColor: Color
     let onOpenSettings: () -> Void
+    let onDismiss: (() -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.xs) {
-            Label(notice.title, systemImage: notice.symbolName)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.white)
+            HStack(alignment: .top, spacing: Spacing.xs) {
+                Label(notice.title, systemImage: notice.symbolName)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                Spacer(minLength: 0)
+                if let onDismiss {
+                    Button(action: onDismiss) {
+                        Image(systemName: "xmark")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(secondaryTextColor)
+                            .frame(
+                                width: IOSDesignTokens.minimumTapTarget,
+                                height: IOSDesignTokens.minimumTapTarget,
+                                alignment: .topTrailing
+                            )
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(L10n.tr("閉じる"))
+                }
+            }
             Text(notice.message)
                 .font(.caption)
-                .foregroundStyle(.white.opacity(0.82))
+                .foregroundStyle(secondaryTextColor)
             if notice.showsSettingsButton {
                 Button(L10n.tr("設定を開く"), action: onOpenSettings)
                     .buttonStyle(.glass)
-                    .accessibilityHint(L10n.tr("NightScope の設定画面を開きます"))
+                    .accessibilityHint(L10n.format("%@ の設定画面を開きます", AppDisplayName.current))
             }
         }
         .padding(.horizontal, Spacing.sm)
@@ -231,7 +248,7 @@ private struct iOSStarMapNoticeCard: View {
     }
 }
 
-/// カメラ利用可否やエラーメッセージをまとめた通知。
+/// カメラ利用可否やモーションセンサーのエラーメッセージをまとめた通知。
 struct CameraNotice: Equatable {
     let symbolName: String
     let title: String
@@ -255,8 +272,18 @@ struct CameraNotice: Equatable {
     static let cameraPermissionDenied = CameraNotice(
         symbolName: "camera.badge.ellipsis",
         title: L10n.tr("カメラのアクセスが必要です"),
-        message: L10n.tr("ジャイロモード中に実景と星図を重ねるには、設定から NightScope のカメラアクセスを許可してください。"),
+        message: L10n.format(
+            "ジャイロモード中に実景と星図を重ねるには、設定から %@ のカメラアクセスを許可してください。",
+            AppDisplayName.current
+        ),
         showsSettingsButton: true
+    )
+
+    static let motionUnavailable = CameraNotice(
+        symbolName: "gyroscope",
+        title: L10n.tr("ジャイロ操作を利用できません"),
+        message: L10n.tr("モーションセンサーを利用できないため、タッチ操作で星空を表示しています。"),
+        showsSettingsButton: false
     )
 
     static func cameraUnexpectedFailure(_ message: String) -> CameraNotice {
@@ -318,6 +345,11 @@ final class StarMapMotionController: NSObject {
 
     var canEnableGyroMode: Bool {
         motionManager.isDeviceMotionAvailable && !candidateReferenceFrames.isEmpty
+    }
+
+    /// モーション更新を要求済みか。最初の姿勢が届く前でも true になる点が `isMotionActive` と違う。
+    var isRunning: Bool {
+        motionManagerIfCreated?.isDeviceMotionActive ?? false
     }
 
     /// キャリブレーション UI の表示状態に合わせて方位角の配信を切り替える。

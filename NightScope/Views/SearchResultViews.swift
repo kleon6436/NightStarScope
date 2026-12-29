@@ -27,6 +27,15 @@ struct DetailErrorOverlay: View {
         .padding(.horizontal, Spacing.sm)
         .padding(.bottom, Spacing.sm)
     }
+
+    /// 「概要: 詳細」形式のエラー文から概要だけを取り出す。区切りが無ければ全文を返す。
+    /// アクセシビリティ文字サイズでは、OS が返す詳細（英語の内部エラー名など）まで出すと
+    /// 帯が画面の 4 分の 1 を覆ううえ文の途中で切れるため、帯には概要だけを出す。
+    static func conciseMessage(_ message: String) -> String {
+        guard let separator = message.range(of: ": ") else { return message }
+        let summary = message[..<separator.lowerBound]
+        return summary.isEmpty ? message : String(summary)
+    }
 }
 
 private struct DetailErrorBanner: View {
@@ -50,16 +59,28 @@ private struct DetailErrorBanner: View {
                 HStack(spacing: Spacing.xs) {
                     warningIcon
                     messageText
-                    Spacer()
+                    Spacer(minLength: 0)
                     retryButton
                 }
             }
         }
         .padding(.horizontal, Spacing.sm)
         .padding(.vertical, Spacing.xs)
-        .glassEffect(in: RoundedRectangle(cornerRadius: Layout.smallCornerRadius))
-        .shadow(radius: 4)
-        .accessibilityLabel(L10n.format("エラー: %@", message))
+        .glassEffect(in: RoundedRectangle(cornerRadius: Layout.smallCornerRadius, style: .continuous))
+        .shadow(radius: Metrics.shadowRadius)
+        // 一時的に重なる帯なので、最大の文字サイズでは画面を覆いすぎないよう拡大を抑える。
+        .dynamicTypeSize(...Metrics.maximumTypeSize)
+        // 「再試行」まで「エラー: …」と読まれないよう、ラベルは本文だけに付ける。
+        .accessibilityElement(children: .contain)
+    }
+
+    private enum Metrics {
+        static let shadowRadius: CGFloat = 4
+        static let maximumTypeSize: DynamicTypeSize = .accessibility1
+        /// 既定の文字サイズで、天気の取得失敗の文言が省略されずに収まる行数。
+        static let messageLineLimit = 4
+        /// アクセシビリティ文字サイズでは概要だけを出すので 2 行で足りる（全文は VoiceOver で読める）。
+        static let accessibilityMessageLineLimit = 2
     }
 
     private var warningIcon: some View {
@@ -69,12 +90,17 @@ private struct DetailErrorBanner: View {
     }
 
     private var messageText: some View {
-        Text(message)
-            .font(.body)
-            // 既定より大きな文字サイズでは 2 行に収まらないため 1 行増やす。
-            .lineLimit(dynamicTypeSize > .large ? 3 : 2)
+        Text(dynamicTypeSize.isAccessibilitySize ? DetailErrorOverlay.conciseMessage(message) : message)
+            // 本文より一段小さくして、文の途中で切れずに帯へ収める。
+            .font(.footnote)
+            .lineLimit(
+                dynamicTypeSize.isAccessibilitySize
+                    ? Metrics.accessibilityMessageLineLimit
+                    : Metrics.messageLineLimit
+            )
             // 下端のインセットでは縦幅が詰められて 1 行に省略されるため、必要な行数ぶんの高さを確保する。
             .fixedSize(horizontal: false, vertical: true)
+            .accessibilityLabel(L10n.format("エラー: %@", message))
     }
 
     private var retryButton: some View {
@@ -172,7 +198,7 @@ struct SelectedLocationSummaryContent: View {
                     .font(titleFont)
             }
 
-            Text(String(format: "%.4f°, %.4f°", coordinate.latitude, coordinate.longitude))
+            Text(verbatim: DisplayFormat.coordinate(latitude: coordinate.latitude, longitude: coordinate.longitude))
                 .font(coordinateFont)
                 .foregroundStyle(.secondary)
                 .accessibilityLabel(

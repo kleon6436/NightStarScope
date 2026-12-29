@@ -12,36 +12,57 @@ struct DashboardLocationPickerSheet: View {
         VStack(alignment: .leading, spacing: Spacing.sm) {
             header
             content
+            footer
         }
         .padding(Spacing.md)
-        .frame(minWidth: 520, minHeight: 420)
+        .frame(minWidth: Self.minimumWidth, minHeight: Self.minimumHeight)
     }
+
+    private static let minimumWidth: CGFloat = 520
+    private static let minimumHeight: CGFloat = 420
+    private static let listMinimumHeight: CGFloat = 300
 
     private var header: some View {
         HStack(alignment: .firstTextBaseline, spacing: Spacing.sm) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(L10n.tr("複数地点ダッシュボード"))
+            VStack(alignment: .leading, spacing: Spacing.xxs) {
+                Text(L10n.tr("比較する地点を選択"))
                     .font(.title2.bold())
-                Text(L10n.tr("6件まで選択できます"))
+                Text(L10n.format("%d件まで選択できます", DashboardViewModel.maxSelection))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
 
             Spacer()
 
-            Text(verbatim: L10n.format("%lld/%lld", viewModel.selectedIDs.count, DashboardViewModel.maxSelection)
-                + " " + L10n.tr("選択中"))
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
+            Text(
+                L10n.format(
+                    "%d/%d 件を選択中",
+                    viewModel.selectedIDs.count,
+                    DashboardViewModel.maxSelection
+                )
+            )
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
+        }
+    }
 
-            Button(L10n.tr("閉じる")) {
-                close()
-            }
-
+    /// 選択はその場で反映されるため、取り消しは置かず「完了」だけを右下に出す。
+    private var footer: some View {
+        HStack {
+            Spacer()
             Button(L10n.tr("完了")) {
                 close()
             }
             .keyboardShortcut(.defaultAction)
+        }
+        // Return に加えて Esc でも閉じられるよう、見えない取り消しボタンを重ねる。
+        .background {
+            Button(L10n.tr("閉じる")) {
+                close()
+            }
+            .keyboardShortcut(.cancelAction)
+            .opacity(0)
+            .accessibilityHidden(true)
         }
     }
 
@@ -70,7 +91,7 @@ struct DashboardLocationPickerSheet: View {
                     }
                 }
                 .listStyle(.inset)
-                .frame(minHeight: 300)
+                .frame(minHeight: Self.listMinimumHeight)
 
                 if viewModel.selectedIDs.count == DashboardViewModel.maxSelection {
                     Text(L10n.tr("これ以上選択できません"))
@@ -112,7 +133,7 @@ private struct DashboardLocationPickerRow: View {
                 coordinateFont: .caption2,
                 showsAccentIcon: false
             )
-            .padding(.vertical, 2)
+            .padding(.vertical, Spacing.xxs / 2)
         }
         .modifier(DashboardAccessibilityHintModifier(hint: accessibilityHint))
     }

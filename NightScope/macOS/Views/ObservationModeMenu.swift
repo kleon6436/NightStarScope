@@ -2,24 +2,20 @@ import SwiftUI
 
 /// 観測モードを選ぶツールバー用メニュー。選択ロジックはここ 1 か所に保つ。
 struct ObservationModeMenu: View {
-    let observationModePreference: ObservationModePreference
+    @Bindable var observationModePreference: ObservationModePreference
 
     var body: some View {
         Menu {
-            ForEach(ObservationMode.allCases) { mode in
-                Button {
-                    observationModePreference.mode = mode
-                } label: {
-                    HStack {
-                        Label(L10n.tr(mode.titleKey), systemImage: mode.iconSystemName)
-                        if observationModePreference.mode == mode {
-                            Spacer()
-                            Image(systemName: "checkmark")
-                        }
-                    }
+            // 選択中の印はメニュー標準のチェックマーク列に出す。
+            Picker(L10n.tr("観測モード"), selection: $observationModePreference.mode) {
+                ForEach(ObservationMode.allCases) { mode in
+                    Label(L10n.tr(mode.titleKey), systemImage: mode.iconSystemName)
+                        .help(L10n.tr(mode.descriptionKey))
+                        .tag(mode)
                 }
-                .help(L10n.tr(mode.descriptionKey))
             }
+            .pickerStyle(.inline)
+            .labelsHidden()
         } label: {
             // どの観測モードが効いているかはアイコンだけでは伝わらないため、名称も出す。
             Label(

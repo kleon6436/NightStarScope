@@ -65,3 +65,88 @@ struct ConstellationLabelAltAz {
     let az: Double
     let name: String
 }
+
+// MARK: - Selection
+
+/// 星図で選択できる天体の識別子。時刻が進んでも同じ天体を指し続ける。
+enum StarMapSelectionTarget: Hashable, Sendable {
+    case star(catalogIndex: Int)
+    case planet(name: String)
+    case moon
+    case meteorShowerRadiant(showerID: String)
+    case galacticCenter
+}
+
+/// 選択中の天体の表示データ。表示時刻での位置を持ち、iOS / macOS の情報カードが同じ値を描く。
+struct StarMapSelectedObject: Identifiable, Equatable, Sendable {
+    enum Kind: Sendable {
+        case star
+        case planet
+        case moon
+        case meteorShowerRadiant
+        case galacticCenter
+    }
+
+    let target: StarMapSelectionTarget
+    let kind: Kind
+    /// ローカライズ済みの表示名。
+    let name: String
+    /// 視等級。月・放射点・銀河系中心には無い。
+    let magnitude: Double?
+    /// 表示時刻での高度（度）。
+    let altitude: Double
+    /// 表示時刻での方位角（度, 0=北, 時計回り）。
+    let azimuth: Double
+    /// 種別ごとの補足（月の輝面比、流星群の極大 ZHR など）。ローカライズ済み。
+    let detail: String?
+
+    var id: StarMapSelectionTarget { target }
+
+    /// ローカライズ済みの種別名。
+    var kindName: String {
+        switch kind {
+        case .star: return L10n.tr("starmap.kind.star")
+        case .planet: return L10n.tr("starmap.kind.planet")
+        case .moon: return L10n.tr("starmap.kind.moon")
+        case .meteorShowerRadiant: return L10n.tr("starmap.kind.meteorRadiant")
+        case .galacticCenter: return L10n.tr("starmap.kind.galacticCenter")
+        }
+    }
+
+    var symbolName: String {
+        switch kind {
+        case .star: return AppIcons.Astronomy.starFill
+        case .planet: return AppIcons.Astronomy.planet
+        case .moon: return AppIcons.Astronomy.moonFill
+        case .meteorShowerRadiant: return AppIcons.Astronomy.meteorRadiant
+        case .galacticCenter: return AppIcons.Astronomy.sparkles
+        }
+    }
+
+    var magnitudeText: String? {
+        magnitude.map { L10n.number($0, fractionDigits: 1) }
+    }
+
+    var altitudeText: String {
+        DisplayFormat.degrees(altitude)
+    }
+
+    /// 方位名と角度（例: "南東 135.0°"）。
+    var azimuthText: String {
+        StarMapPresentation.azimuthName(for: azimuth) + " " + DisplayFormat.degrees(azimuth)
+    }
+
+    /// VoiceOver 用の 1 文。
+    var accessibilityDescription: String {
+        var parts = [name, kindName]
+        if let magnitudeText {
+            parts.append(L10n.tr("等級") + " " + magnitudeText)
+        }
+        parts.append(L10n.tr("仰角") + " " + altitudeText)
+        parts.append(L10n.tr("方位") + " " + azimuthText)
+        if let detail {
+            parts.append(detail)
+        }
+        return parts.joined(separator: L10n.tr("list.separator"))
+    }
+}

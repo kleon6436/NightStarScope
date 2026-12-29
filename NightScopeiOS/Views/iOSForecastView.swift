@@ -59,9 +59,14 @@ struct iOSForecastViewModel {
         )
     }
 
-    func selectNight(_ date: Date, using gridViewModel: UpcomingNightsGridViewModel, selectedTab: Binding<Int>) {
+    /// 一覧の中で夜を選ぶ。行はその場で開き、タブは移動しない。
+    func selectNight(_ date: Date, using gridViewModel: UpcomingNightsGridViewModel) {
         gridViewModel.setSelectedDate(date)
-        // 予報行の選択後は今夜タブへ戻して、詳細をすぐ確認できるようにする。
+    }
+
+    /// 選んだ夜の詳細を空模様タブで開く。
+    func showDetail(for date: Date, using gridViewModel: UpcomingNightsGridViewModel, selectedTab: Binding<Int>) {
+        gridViewModel.setSelectedDate(date)
         selectedTab.wrappedValue = 0
     }
 }
@@ -72,6 +77,11 @@ struct iOSForecastView: View {
     @Binding var selectedTab: Int
     private let viewModel = iOSForecastViewModel()
     @State private var gridViewModel: UpcomingNightsGridViewModel
+    /// 夜を選ぶたびに増やし、選択の触覚フィードバックを鳴らす。
+    @State private var selectionFeedbackTrigger = 0
+    /// 「詳細を見る」でタブを移るたびに増やし、選択とは別の触覚フィードバックを鳴らす。
+    @State private var detailFeedbackTrigger = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// 詳細画面の ViewModel とタブ選択状態を受け取る。
     init(detailViewModel: DetailViewModel, selectedTab: Binding<Int>) {
@@ -89,87 +99,98 @@ struct iOSForecastView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: Spacing.md) {
-                    headerSection
-                    contentByState
-                    MeteorShowerCalendarView(
-                        selectedDate: detailViewModel.selectedDate,
-                        timeZone: detailViewModel.selectedTimeZone,
-                        today: detailViewModel.currentObservationDate()
-                    )
-                    if let location = detailViewModel.nightSummary?.location {
-                        PlanetVisibilityView(
+            ScrollViewReader { scrollProxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: Spacing.md) {
+                        contentByState(scrollProxy: scrollProxy)
+                        MeteorShowerCalendarView(
                             selectedDate: detailViewModel.selectedDate,
-                            location: location,
                             timeZone: detailViewModel.selectedTimeZone,
-                            isTonight: ObservationTimeZone.isDate(
-                                detailViewModel.selectedDate,
-                                inSameDayAs: detailViewModel.currentObservationDate(),
-                                timeZone: detailViewModel.selectedTimeZone
-                            )
+                            today: detailViewModel.currentObservationDate()
                         )
+                        if let location = detailViewModel.nightSummary?.location {
+                            PlanetVisibilityView(
+                                selectedDate: detailViewModel.selectedDate,
+                                location: location,
+                                timeZone: detailViewModel.selectedTimeZone,
+                                isTonight: ObservationTimeZone.isDate(
+                                    detailViewModel.selectedDate,
+                                    inSameDayAs: detailViewModel.currentObservationDate(),
+                                    timeZone: detailViewModel.selectedTimeZone
+                                )
+                            )
+                        }
                     }
+                    .padding(.horizontal, Spacing.sm)
+                    .padding(.bottom, Spacing.sm)
                 }
-                .padding(.horizontal, Spacing.sm)
-                .padding(.vertical, Spacing.sm)
             }
             .refreshable {
                 await detailViewModel.refreshWeather()
                 await detailViewModel.refreshForecast()
             }
+            .navigationTitle(L10n.tr("9日予報"))
+            .navigationSubtitle(locationText)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    // 初回の読み込み中は一覧側に仮の行を出すため、ここでは一覧を表示したままの更新だけを示す。
+                    if displayState == .content, detailViewModel.isUpcomingLoading || gridViewModel.isLoading {
+                        ProgressView()
+                            .controlSize(.small)
+                            .accessibilityLabel(L10n.tr("9日予報を更新中"))
+                    }
+                }
+                .sharedBackgroundVisibility(.hidden)
+            }
+            .scrollEdgeEffectStyle(.soft, for: .top)
+            .sensoryFeedback(.selection, trigger: selectionFeedbackTrigger)
+            .sensoryFeedback(.impact(weight: .light), trigger: detailFeedbackTrigger)
         }
     }
 
-    private var headerSection: some View {
-        iOSTabHeaderView(
-            title: L10n.tr("9日予報"),
-            horizontalPadding: Spacing.xs
-        ) {
-            VStack(alignment: .leading, spacing: Spacing.xxs) {
-                HStack(spacing: Spacing.xs) {
-                    Image(systemName: AppIcons.Navigation.locationPin)
-                        .font(.subheadline)
-                    Text(detailViewModel.locationName.isEmpty ? "場所を選択" : detailViewModel.locationName)
-                        .font(.subheadline)
-                        .lineLimit(1)
-                }
-
-                Text("今後9日間の夜空の見通し")
-                    .font(.subheadline)
-                    .lineLimit(2)
-            }
-        } trailing: {
-            if detailViewModel.isUpcomingLoading || gridViewModel.isLoading {
-                ProgressView()
-                    .controlSize(.small)
-                    .accessibilityLabel(L10n.tr("9日予報を更新中"))
-            }
-        }
+    private var locationText: String {
+        detailViewModel.locationName.isEmpty ? L10n.tr("場所を選択") : detailViewModel.locationName
     }
 
     @ViewBuilder
-    private var contentByState: some View {
+    private func contentByState(scrollProxy: ScrollViewProxy) -> some View {
         switch displayState {
         case .loading:
             loadingView
         case .empty:
             emptyStateView
         case .content:
-            forecastList
+            forecastList(scrollProxy: scrollProxy)
         }
     }
 
+    /// 一覧と同じ高さの仮の行を並べ、計算が終わったときに下の内容が動かないようにする。
     private var loadingView: some View {
-        VStack(spacing: Spacing.sm) {
-            ProgressView()
-            Text("予報を計算中...")
-                .font(.body)
-                .foregroundStyle(.secondary)
+        VStack(spacing: IOSDesignTokens.Forecast.rowSpacing) {
+            ForEach(0..<IOSDesignTokens.Forecast.loadingRowCount, id: \.self) { _ in
+                HStack(spacing: Spacing.xs) {
+                    Text(verbatim: LoadingPlaceholderText.date)
+                    Text(verbatim: LoadingPlaceholderText.cloud)
+                    Spacer(minLength: 0)
+                    Text(verbatim: LoadingPlaceholderText.time)
+                }
+                .font(.subheadline)
+                .redacted(reason: .placeholder)
+                .padding(.horizontal, IOSDesignTokens.NightRow.cardHorizontalPadding)
+                .padding(.vertical, IOSDesignTokens.NightRow.cardVerticalPadding)
+                .frame(maxWidth: .infinity, minHeight: IOSDesignTokens.NightRow.cardMinHeight)
+                .cardSurface()
+            }
         }
-        .frame(maxWidth: .infinity)
-        .frame(minHeight: IOSDesignTokens.Forecast.loadingMinHeight)
-        .iOSMaterialPanel()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(L10n.tr("予報を計算中..."))
+    }
+
+    /// 伏せ字の幅を決めるためだけの文字列。表示も読み上げもされない。
+    private enum LoadingPlaceholderText {
+        static let date = "--/-- ---"
+        static let cloud = "---%"
+        static let time = "--:--"
     }
 
     private var emptyStateView: some View {
@@ -184,13 +205,13 @@ struct iOSForecastView: View {
         }
     }
 
-    private var forecastList: some View {
+    private func forecastList(scrollProxy: ScrollViewProxy) -> some View {
         let display = gridViewModel.display
 
         return VStack(alignment: .leading, spacing: IOSDesignTokens.Forecast.calloutSpacing) {
             if let pick = bestNightPick(in: display),
                let pickRow = display.rows.first(where: { $0.id == pick.summary.date }) {
-                bestNightCallout(pick: pick, row: pickRow)
+                bestNightCallout(pick: pick, row: pickRow, scrollProxy: scrollProxy)
             }
             LazyVStack(alignment: .leading, spacing: IOSDesignTokens.Forecast.rowSpacing) {
                 ForEach(display.rows) { row in
@@ -213,8 +234,13 @@ struct iOSForecastView: View {
         return pick
     }
 
-    /// 一覧の先頭で「この期間の狙い目」を 1 枚に要約するカード。タップ操作は行と同じ。
-    private func bestNightCallout(pick: BestNightPick, row: UpcomingNightRow) -> some View {
+    /// 一覧の先頭で「この期間の狙い目」を 1 枚に要約するカード。
+    /// タップすると行と同じくその夜を一覧の中で選び、開いた行が見える位置までスクロールする。
+    private func bestNightCallout(
+        pick: BestNightPick,
+        row: UpcomingNightRow,
+        scrollProxy: ScrollViewProxy
+    ) -> some View {
         let rowModel = viewModel.rowModel(for: row)
         let presentation = rowModel.presentation
         let timeText = pick.windowText ?? presentation.darkStartText
@@ -224,7 +250,10 @@ struct iOSForecastView: View {
         let calloutShape = RoundedRectangle(cornerRadius: Layout.cardCornerRadius, style: .continuous)
 
         return Button {
-            viewModel.selectNight(pick.summary.date, using: gridViewModel, selectedTab: $selectedTab)
+            select(pick.summary.date)
+            withAnimation(reduceMotion ? nil : .standard) {
+                scrollProxy.scrollTo(row.id, anchor: .center)
+            }
         } label: {
             HStack(alignment: .top, spacing: Spacing.xs) {
                 Image(systemName: AppIcons.Astronomy.starFill)
@@ -259,33 +288,78 @@ struct iOSForecastView: View {
             )
         }
         .buttonStyle(ForecastRowButtonStyle())
-        .accessibilityLabel(rowModel.accessibilityLabel)
-        .accessibilityHint(L10n.tr("タップして今夜タブで詳細を表示"))
+        // 行と同じ読み上げでは「狙い目」であることと理由が伝わらないため、前後に添える。
+        .accessibilityLabel(
+            [L10n.tr("この9日でいちばんの狙い目"), rowModel.accessibilityLabel, pick.reasonText]
+                .joined(separator: "、")
+        )
+        .accessibilityHint(L10n.tr("一覧でこの夜を選択します"))
     }
 
+    /// 行のタップはその場で夜を選んで開くだけにし、空模様タブへの移動は開いた行の「詳細を見る」に分ける。
     private func forecastRow(for row: UpcomingNightRow) -> some View {
         let rowModel = viewModel.rowModel(for: row)
+        let date = rowModel.night.date
 
-        return Button {
-            viewModel.selectNight(rowModel.night.date, using: gridViewModel, selectedTab: $selectedTab)
-        } label: {
-            iOSNightCardRow(
-                night: rowModel.night,
-                index: rowModel.index,
-                weather: rowModel.weather,
-                isReliableWeather: rowModel.isReliableWeather,
-                hasPartialWeather: rowModel.hasPartialWeather,
-                isForecastOutOfRange: rowModel.isForecastOutOfRange,
-                hasWeatherLoadError: rowModel.hasWeatherLoadError,
-                isSelected: rowModel.isSelected,
-                showsHourlyStrip: rowModel.isSelected,
-                currentObservationDate: rowModel.currentObservationDate
-            )
+        return iOSNightCardRow(
+            night: rowModel.night,
+            index: rowModel.index,
+            weather: rowModel.weather,
+            isReliableWeather: rowModel.isReliableWeather,
+            hasPartialWeather: rowModel.hasPartialWeather,
+            isForecastOutOfRange: rowModel.isForecastOutOfRange,
+            hasWeatherLoadError: rowModel.hasWeatherLoadError,
+            isSelected: rowModel.isSelected,
+            showsHourlyStrip: rowModel.isSelected,
+            currentObservationDate: rowModel.currentObservationDate,
+            onShowDetail: rowModel.isSelected ? { showDetail(for: date) } : nil
+        )
+        .contentShape(RoundedRectangle(cornerRadius: Layout.cardCornerRadius, style: .continuous))
+        .onTapGesture {
+            guard !rowModel.isSelected else { return }
+            select(date)
         }
-        .buttonStyle(ForecastRowButtonStyle())
+        .id(row.id)
+        // 行全体を 1 つの要素として読み上げる。既定の操作は「未選択なら選ぶ、選択中なら詳細へ」の 2 段階にする。
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(rowModel.accessibilityLabel)
-        .accessibilityHint(L10n.tr("タップして今夜タブで詳細を表示"))
-        .accessibilityAddTraits(rowModel.isSelected ? .isSelected : [])
+        .accessibilityValue(hourlyStripAccessibilityValue(for: rowModel))
+        .accessibilityHint(
+            rowModel.isSelected
+                ? L10n.tr("空模様タブで詳細を表示します")
+                : L10n.tr("この夜を選択して時間別の雲量を開きます")
+        )
+        .accessibilityAddTraits(rowModel.isSelected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction {
+            if rowModel.isSelected {
+                showDetail(for: date)
+            } else {
+                select(date)
+            }
+        }
+        .accessibilityAction(named: Text(L10n.tr("詳細を見る"))) {
+            showDetail(for: date)
+        }
+    }
+
+    private func select(_ date: Date) {
+        selectionFeedbackTrigger += 1
+        withAnimation(reduceMotion ? nil : .standard) {
+            viewModel.selectNight(date, using: gridViewModel)
+        }
+    }
+
+    private func showDetail(for date: Date) {
+        detailFeedbackTrigger += 1
+        viewModel.showDetail(for: date, using: gridViewModel, selectedTab: $selectedTab)
+    }
+}
+
+private extension iOSForecastView {
+    /// 選択中の行に開く時間別雲量の帯は視覚専用のため、同じ内容を読み上げ用の値として添える。
+    func hourlyStripAccessibilityValue(for rowModel: iOSForecastRowModel) -> String {
+        guard rowModel.isSelected, let hours = rowModel.weather?.nighttimeHours else { return "" }
+        return iOSNightCardRow.hourlySummaryText(for: hours) ?? ""
     }
 }
 

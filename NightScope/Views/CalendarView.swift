@@ -27,7 +27,7 @@ struct CalendarView: View {
     }
 
     private var weekdayLabels: [String] {
-        FormatterFactory.localeSymbols().veryShortStandaloneWeekdaySymbols
+        WeekLayout.orderedWeekdaySymbols(FormatterFactory.localeSymbols().veryShortStandaloneWeekdaySymbols)
     }
 
     private var weekdayHeaderItems: [WeekdayHeaderItem] {
@@ -47,7 +47,8 @@ struct CalendarView: View {
                 Button { shiftMonth(by: -1) } label: {
                     Image(systemName: AppIcons.Controls.chevronLeft)
                         .font(.body.bold())
-                        .frame(width: 32, height: 32)
+                        .frame(width: Self.navigationButtonSize, height: Self.navigationButtonSize)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
@@ -63,7 +64,8 @@ struct CalendarView: View {
                 Button { shiftMonth(by: 1) } label: {
                     Image(systemName: AppIcons.Controls.chevronRight)
                         .font(.body.bold())
-                        .frame(width: 32, height: 32)
+                        .frame(width: Self.navigationButtonSize, height: Self.navigationButtonSize)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
@@ -120,13 +122,22 @@ struct CalendarView: View {
         else { return [] }
 
         let weekday = calendar.component(.weekday, from: firstDay)  // 1=日, 7=土
-        var result: [Date?] = Array(repeating: nil, count: weekday - 1)
+        var result: [Date?] = Array(repeating: nil, count: WeekLayout.leadingBlankCount(weekday: weekday))
         for day in range {
             if let date = calendar.date(byAdding: .day, value: day - 1, to: firstDay) {
                 result.append(date)
             }
         }
         return result
+    }
+
+    /// 月送りボタンの大きさ。iOS は指で押せる 44pt、macOS はポインタ向けの 32pt。
+    private static var navigationButtonSize: CGFloat {
+        #if os(iOS)
+        44
+        #else
+        32
+        #endif
     }
 
     private var monthTitle: String {
@@ -154,8 +165,9 @@ struct CalendarDayCell: View {
 
     private var accessibilityDateLabel: String {
         var label = DateFormatters.fullDateString(from: date, timeZone: timeZone)
-        if isSelected { label += "、" + L10n.tr("選択中") }
-        if isToday { label += "、" + L10n.tr("今日") }
+        let separator = L10n.tr("list.separator")
+        if isSelected { label += separator + L10n.tr("選択中") }
+        if isToday { label += separator + L10n.tr("今日") }
         return label
     }
 

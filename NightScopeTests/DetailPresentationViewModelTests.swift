@@ -379,6 +379,17 @@ final class NightWeatherCardViewModelTests: XCTestCase {
         )
     }
 
+    /// 降水が無い夜は雲量だけを出す（狭いカードで行が省略されないようにする）。
+    func test_formatMetrics_omitsPrecipitationWhenNone() {
+        let vm = NightWeatherCardViewModel()
+        XCTAssertEqual(vm.formatMetrics(precipitation: 0, cloudCover: 12.0), vm.formatCloudCover(12.0))
+        XCTAssertEqual(vm.formatMetrics(precipitation: 0.04, cloudCover: 12.0), vm.formatCloudCover(12.0))
+        XCTAssertEqual(
+            vm.formatMetrics(precipitation: 0.1, cloudCover: 12.0),
+            L10n.format("%@ ・ %@", vm.formatPrecipitation(0.1), vm.formatCloudCover(12.0))
+        )
+    }
+
     func test_formatWindSpeed_defaultKmh() {
         let vm = NightWeatherCardViewModel()
         UserDefaults.standard.set(WindSpeedUnit.kmh.rawValue, forKey: "windSpeedUnit")
@@ -402,6 +413,28 @@ final class NightWeatherCardViewModelTests: XCTestCase {
             ),
             L10n.tr("天気 夜間: 取得中")
         )
+    }
+
+    /// 再取得中でも値が表示されている間は、VoiceOver も「取得中」ではなく値を読む。
+    func test_accessibilityDescription_readsValuesWhileRefreshing() {
+        let vm = NightWeatherCardViewModel()
+        let weather = makeDayWeatherSummary(cloudCover: 20, windSpeed: 10)
+        let refreshing = vm.accessibilityDescription(
+            weather: weather,
+            isLoading: true,
+            isForecastOutOfRange: false,
+            isCoverageIncomplete: false
+        )
+        let idle = vm.accessibilityDescription(
+            weather: weather,
+            isLoading: false,
+            isForecastOutOfRange: false,
+            isCoverageIncomplete: false
+        )
+
+        XCTAssertNotEqual(refreshing, L10n.tr("天気 夜間: 取得中"))
+        XCTAssertEqual(refreshing, idle)
+        XCTAssertTrue(refreshing.contains(L10n.format("weather.cloudCover.compact", L10n.percent(20))))
     }
 
     func test_accessibilityDescription_noData() {
@@ -475,7 +508,8 @@ final class NightWeatherCardViewModelTests: XCTestCase {
         )
         // makeDayWeatherSummary uses temp=15, dewpoint=2 → spread=13 → .low risk
         let temperature = TemperatureFormat.accessibilityRange(high: 15, low: 15)
-        let expected = base + "。\(temperature)" + "。\(vm.dewRiskAccessibilityLabel(weather))"
+        let separator = L10n.tr("reason.separator")
+        let expected = [base, temperature, vm.dewRiskAccessibilityLabel(weather)].joined(separator: separator)
         XCTAssertEqual(desc, expected)
     }
 }
@@ -583,11 +617,18 @@ final class ViewingWindowsSectionViewModelTests: XCTestCase {
         XCTAssertEqual(vm.altitudeText(window), L10n.format("最大高度 %.0f°", window.peakAltitude))
     }
 
-    func test_windowTimeText_containsSeparator() {
+    func test_windowTimeText_joinsStartAndEndWithCatalogSeparator() {
         let summary = makeNightSummary(withWindow: true)
         let vm = ViewingWindowsSectionViewModel()
         let window = summary.viewingWindows[0]
-        XCTAssertTrue(vm.windowTimeText(window, timeZone: summary.timeZone).contains("〜"))
+        XCTAssertEqual(
+            vm.windowTimeText(window, timeZone: summary.timeZone),
+            L10n.format(
+                "%@ 〜 %@",
+                window.start.nightTimeString(timeZone: summary.timeZone),
+                window.end.nightTimeString(timeZone: summary.timeZone)
+            )
+        )
     }
 
     func test_timeAndPeakText_includesPeakTime() {

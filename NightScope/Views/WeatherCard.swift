@@ -64,6 +64,9 @@ struct NightWeatherCard: View {
         style == .compact ? .footnote : .body
     }
 
+    /// 他の要約カードと同じ縮小率。狭いグリッドで英語の数値行が省略されるのを防ぐ。
+    private static let detailMinimumScaleFactor: CGFloat = 0.75
+
     @ViewBuilder
     private var weatherVisual: some View {
         WeatherSymbolVisual(weather: weather, isLoading: isLoading)
@@ -83,10 +86,12 @@ struct NightWeatherCard: View {
                     .font(detailFont.monospacedDigit())
                     .foregroundStyle(.secondary)
                     .lineLimit(style.textLineLimit(for: dynamicTypeSize))
+                    .minimumScaleFactor(Self.detailMinimumScaleFactor)
                 Text(viewModel.formatWindAndTemperature(wind: weather.avgWindSpeed, weather: weather))
                     .font(detailFont)
                     .foregroundStyle(.secondary)
                     .lineLimit(style.textLineLimit(for: dynamicTypeSize))
+                    .minimumScaleFactor(Self.detailMinimumScaleFactor)
                 if viewModel.showDewRiskWarning(weather) {
                     HStack(spacing: Spacing.xs) {
                         Image(systemName: viewModel.dewRiskIconName(weather))
@@ -123,15 +128,16 @@ struct NightWeatherCard: View {
                     .font(detailFont)
                     .foregroundStyle(.secondary)
                     .lineLimit(style.textLineLimit(for: dynamicTypeSize))
-            } else if let errorMessage {
+            } else if errorMessage != nil {
                 Text(viewModel.errorTitle())
                     .font(titleFont)
                     .foregroundStyle(.secondary)
                     .lineLimit(style.textLineLimit(for: dynamicTypeSize))
-                Text(viewModel.errorPrimaryText(errorMessage))
+                Text(viewModel.errorPrimaryText())
                     .font(detailFont)
                     .foregroundStyle(.secondary)
                     .lineLimit(style.textLineLimit(for: dynamicTypeSize))
+                    .minimumScaleFactor(Self.detailMinimumScaleFactor)
                 Text(viewModel.errorSecondaryText())
                     .font(detailFont)
                     .foregroundStyle(.secondary)
@@ -218,11 +224,14 @@ struct WeatherAttributionBadge: View {
                                 .foregroundStyle(.secondary)
                                 .accessibilityHidden(true)
                         }
+                        .expandedTapArea(contentHeight: markHeight)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(Self.linkAccessibilityLabel)
                 case .full:
                     VStack(alignment: .leading, spacing: AttributionMetrics.fullSpacing) {
                         combinedMark(url: markURL(for: data), height: AttributionMetrics.fullMarkHeight)
+                            .accessibilityLabel(L10n.tr("Apple Weather"))
                         Link(L10n.tr("法的情報・著作権"), destination: data.legalPageURL)
                             .font(.caption2)
                     }
@@ -231,8 +240,12 @@ struct WeatherAttributionBadge: View {
                 fallbackAttribution
             }
         }
-        .accessibilityLabel(L10n.tr("天気データ提供: Apple Weather。データソースの法的情報を開く"))
         .task { await attributionService.loadIfNeeded() }
+    }
+
+    /// ラベルはリンク自体に付ける。外側のコンテナに付けると、full スタイルのマークとリンクの両方が同じ文言で読まれる。
+    private static var linkAccessibilityLabel: String {
+        L10n.tr("天気データ提供: Apple Weather。データソースの法的情報を開く")
     }
 
     /// マークはカラースキームに追従して明暗を切り替える。
@@ -255,9 +268,12 @@ struct WeatherAttributionBadge: View {
                     Image(systemName: "chevron.right")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
                 }
+                .expandedTapArea(contentHeight: markHeight)
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(Self.linkAccessibilityLabel)
         case .full:
             VStack(alignment: .leading, spacing: AttributionMetrics.fullSpacing) {
                 HStack(spacing: AttributionMetrics.chevronSpacing) {
@@ -294,4 +310,25 @@ struct WeatherAttributionBadge: View {
         static let chevronSpacing: CGFloat = 4
         static let fullSpacing: CGFloat = 4
     }
+}
+
+private extension View {
+    /// レイアウト上の大きさは変えずに、iOS のタップ領域だけを 44pt まで広げる。
+    /// 小さなマークを見出しの行に並べたまま、指で押せる大きさを確保するため。
+    @ViewBuilder
+    func expandedTapArea(contentHeight: CGFloat) -> some View {
+        #if os(iOS)
+        let inset = max((Self.minimumTapSize - contentHeight) / 2, 0)
+        self
+            .padding(.vertical, inset)
+            .padding(.horizontal, Spacing.xs)
+            .contentShape(Rectangle())
+            .padding(.vertical, -inset)
+            .padding(.horizontal, -Spacing.xs)
+        #else
+        self
+        #endif
+    }
+
+    private static var minimumTapSize: CGFloat { 44 }
 }

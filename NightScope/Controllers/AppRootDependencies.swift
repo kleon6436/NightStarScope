@@ -37,7 +37,8 @@ struct AppRootDependencies {
             locationController: appController.locationController,
             lightPollutionService: appController.lightPollutionService,
             favoriteStore: appController.favoriteStore,
-            tonightScoreProvider: favoriteTonightScoreProvider
+            tonightScoreProvider: favoriteTonightScoreProvider,
+            observationModeProvider: { observationModePreference.mode }
         )
         self.detailViewModel = DetailViewModel(
             appController: appController,
@@ -78,6 +79,8 @@ struct AppRootDependencies {
 struct DashboardSceneDependencies {
     let appController: AppController
     let dashboardCommandBridge: DashboardCommandBridge
+    /// メイン画面と同じ観測モードで指数を補正するために共有する。
+    let observationModePreference: ObservationModePreference
 }
 
 /// ルート依存関係を保持し、ViewModel 間の購読をまとめて管理する。

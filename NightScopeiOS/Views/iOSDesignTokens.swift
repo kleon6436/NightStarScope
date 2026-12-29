@@ -2,6 +2,19 @@ import SwiftUI
 
 /// iOS 向け View 全体で共有する余白・サイズ・表示閾値。
 enum IOSDesignTokens {
+    /// タップ領域の最小辺（HIG 44pt）。見た目より広い当たり判定を確保する。
+    static let minimumTapTarget: CGFloat = 44
+
+    /// 各タブのヘッダーに並べる円形ガラスボタン。
+    enum Header {
+        /// ガラスボタンはスタイル側で余白が付くため、グリフ枠は小さめにして全体を約 44pt の円に収める。
+        static let buttonGlyphSize: CGFloat = 28
+        /// グリフ枠は固定寸法のため、枠を超えない文字サイズで頭打ちにする。
+        static let maximumButtonTypeSize: DynamicTypeSize = .xxxLarge
+        /// 暗い空の上に載せる補助テキストの白の濃さ。「コントラストを上げる」では不透明にする。
+        static let secondaryTextOpacity: Double = 0.72
+    }
+
     /// 今夜タブのレイアウト。
     enum Today {
         /// 上部に敷く空のグラデーションの最小の高さ。
@@ -15,6 +28,12 @@ enum IOSDesignTokens {
         static let loadingHeroHeight: CGFloat = 160
         static let loadingTimelineHeight: CGFloat = 90
         static let loadingGridCardHeight: CGFloat = 110
+        /// 観測モードのカプセルの上下余白。
+        static let modeCapsuleVerticalPadding: CGFloat = 6
+        /// ナビゲーションバーに置く地点名の最大幅。右側のボタンと重ならない範囲に収める。
+        static let toolbarLocationMaxWidth: CGFloat = 220
+        /// 日付選択シートの日付セルの高さ。
+        static let calendarCellHeight: CGFloat = IOSDesignTokens.minimumTapTarget
     }
 
     /// 星空タブの地平線オーバーレイと操作パネル。
@@ -38,13 +57,14 @@ enum IOSDesignTokens {
         static let statusIconSpacing: CGFloat = Spacing.xxs
         /// 「現在」ボタンのガラスカプセルの高さ。
         static let nowButtonHeight: CGFloat = 28
-        /// タップ領域の最小辺（HIG 44pt）。見た目より広い当たり判定を確保する。
-        static let minimumTapTarget: CGFloat = 44
+        static let minimumTapTarget: CGFloat = IOSDesignTokens.minimumTapTarget
         /// Slider のつまみ半径ぶんの内側余白。ヒートバーのトラック端を Slider に揃える。
         static let heatBarTrackInset: CGFloat = 14
         /// popover 内の graphical DatePicker に与える固定枠（月表示 1 か月分が収まる大きさ）。
         static let datePickerPopoverWidth: CGFloat = 320
         static let datePickerPopoverHeight: CGFloat = 340
+        /// 固定枠の popover に graphical DatePicker が収まる文字サイズの上限。
+        static let datePickerMaximumTypeSize: DynamicTypeSize = .xxLarge
         /// ヒートバーと Slider の間隔。ひと続きの時間軸に見せるため詰める。
         static let timelineSpacing: CGFloat = Spacing.xxs
     }
@@ -52,7 +72,8 @@ enum IOSDesignTokens {
     /// 予報タブの一覧レイアウト。
     enum Forecast {
         static let rowSpacing: CGFloat = Spacing.xs
-        static let loadingMinHeight: CGFloat = 220
+        /// 読み込み中に並べる仮の行数。
+        static let loadingRowCount = 5
         /// 狙い目カードと一覧の間隔。行間より広くして別セクションだと伝える。
         static let calloutSpacing: CGFloat = Spacing.sm
         /// 狙い目カードのアクセント地色・枠線。
@@ -69,11 +90,28 @@ enum IOSDesignTokens {
         static let estimatedSearchResultRowHeight: CGFloat = 52
         static let searchResultsVisibleRowCapacity = searchResultsMaxHeight / estimatedSearchResultRowHeight
         static let searchResultLineSpacing: CGFloat = 2
+        static let searchResultIconWidth: CGFloat = 18
+        static let favoriteRowLineSpacing: CGFloat = 2
         static let defaultMapHeight: CGFloat = 220
         static let compactMapHeight: CGFloat = 160
         static let favoritesVisibleCount = 2
         static let estimatedFavoriteRowHeight: CGFloat = 52
-        static let favoritesMaxHeight: CGFloat = estimatedFavoriteRowHeight * CGFloat(favoritesVisibleCount)
+    }
+
+    /// コンパスキャリブレーション画面のコンパスローズ。
+    enum Compass {
+        static let roseDiameter: CGFloat = 200
+        static let roseStrokeWidth: CGFloat = 1.5
+        static let roseTrackOpacity: Double = 0.25
+        /// 方位ラベルをリングの内側に置くための、中心からの距離。
+        static let cardinalLabelOffset: CGFloat = 88
+        static let needleSize: CGFloat = 48
+        static let roseVerticalPadding: CGFloat = 20
+        /// 補正完了のチェックマークを出しておく時間。
+        static let confirmationDuration: Duration = .seconds(1.5)
+        /// 磁気精度（度）の良否の境界。
+        static let goodAccuracyThreshold: Double = 5
+        static let fairAccuracyThreshold: Double = 15
     }
 
     /// 夜カードの行レイアウト。
@@ -103,5 +141,7 @@ enum IOSDesignTokens {
         /// 選択中の行だけに開く時間別雲量ストリップ。
         static let hourlyStripHeight: CGFloat = 6
         static let hourlyStripCornerRadius: CGFloat = 3
+        /// 雲がある時間帯の帯の最小の濃さ。薄い雲でもトラックと見分けられるようにする。
+        static let hourlyStripMinimumOpacity: Double = 0.25
     }
 }

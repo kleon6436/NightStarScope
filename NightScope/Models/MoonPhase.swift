@@ -36,6 +36,16 @@ enum MoonPhase {
         }
     }
 
+    /// 観測地の半球に合わせた月相アイコン。南半球では月の光る側が左右逆に見えるため、反転したシンボルを使う。
+    /// 新月と満月は左右対称なので反転しない。
+    static func icon(phase: Double, isSouthernHemisphere: Bool) -> String {
+        let name = icon(phase: phase)
+        guard isSouthernHemisphere,
+              name != AppIcons.Astronomy.moonPhaseNew,
+              name != AppIcons.Astronomy.moonPhaseFull else { return name }
+        return name + AppIcons.Astronomy.moonPhaseSouthernSuffix
+    }
+
     static func icon(phase: Double) -> String {
         switch phase {
         case 0..<0.04, 0.96...1: return AppIcons.Astronomy.moonPhaseNew

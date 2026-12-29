@@ -33,8 +33,9 @@ struct DarkTimeCardViewModel {
 
     /// 現在の条件でカードを「利用不可」とみなすかを返す。
     var isUnavailable: Bool {
-        if let w = weather, let text = summary.weatherAwareRangeText(nighttimeHours: w.nighttimeHours) {
-            return !text.contains("〜")
+        // 表示文字列の中身ではなく、観測可能な時間帯が実際に取れたかで判定する（区切り文字は言語で変わる）。
+        if let w = weather, summary.weatherAwareRangeText(nighttimeHours: w.nighttimeHours) != nil {
+            return summary.weatherAwareObservableWindow(nighttimeHours: w.nighttimeHours) == nil
         }
         return summary.darkRangeText.isEmpty
     }

@@ -7,8 +7,10 @@ import Observation
 final class LunarCalendarViewModel {
     /// 表示中の月（観測地 TZ の、その月内の任意の日の 0 時）
     private(set) var displayMonth: Date
-    /// 日曜始まりのグリッド用。先頭の空セルは nil。
+    /// 週の始まり（`firstWeekday`）から並べたグリッド用。先頭の空セルは nil。
     private(set) var days: [LunarDay?] = []
+    /// 週の始まり（1=日曜 … 7=土曜）。利用者の地域設定に従う。
+    let firstWeekday: Int
     private(set) var selectedNight: Date
     private(set) var isSouthernHemisphere: Bool
     private(set) var timeZone: TimeZone
@@ -22,12 +24,14 @@ final class LunarCalendarViewModel {
     ///   - onOpenNight: 「この夜の空模様を見る」で選んだ夜を受け取る。
     convenience init(
         location: any LocationProviding,
+        firstWeekday: Int = WeekLayout.localeFirstWeekday,
         currentObservationDate: @escaping () -> Date,
         onOpenNight: @escaping (Date) -> Void
     ) {
         self.init(
             latitude: location.selectedLocation.latitude,
             timeZone: location.selectedTimeZone,
+            firstWeekday: firstWeekday,
             currentObservationDate: currentObservationDate,
             onOpenNight: onOpenNight
         )
@@ -37,9 +41,11 @@ final class LunarCalendarViewModel {
     init(
         latitude: Double,
         timeZone: TimeZone,
+        firstWeekday: Int = WeekLayout.localeFirstWeekday,
         currentObservationDate: @escaping () -> Date,
         onOpenNight: @escaping (Date) -> Void = { _ in }
     ) {
+        self.firstWeekday = firstWeekday
         self.currentObservationDate = currentObservationDate
         self.onOpenNight = onOpenNight
         let today = ObservationTimeZone.startOfDay(for: currentObservationDate(), timeZone: timeZone)
@@ -140,7 +146,10 @@ final class LunarCalendarViewModel {
             days = []
             return
         }
-        let leadingBlankCount = calendar.component(.weekday, from: first.date) - 1  // 1=日
+        let leadingBlankCount = WeekLayout.leadingBlankCount(
+            weekday: calendar.component(.weekday, from: first.date),
+            firstWeekday: firstWeekday
+        )
         days = Array(repeating: nil, count: leadingBlankCount) + monthDays.map(Optional.some)
     }
 }

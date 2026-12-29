@@ -10,11 +10,26 @@ enum StarMapLayout {
     static let resetAltitude: Double = 30
     static let directionStep: Double = 5
     static let zoomStep: Double = 10
-    static let timeLabelWidth: CGFloat = 52
     static let sheetMinWidth: CGFloat = 900
     static let sheetMinHeight: CGFloat = 760
-    static let canvasMinWidth: CGFloat = 860
-    static let canvasMinHeight: CGFloat = 620
+    /// Canvas 内ラベルの基準文字サイズ（星座名・惑星名）。恒星名・放射点名はこれより 1pt 小さい。
+    static let labelFontSize: CGFloat = 11
+    static let secondaryLabelFontSizeReduction: CGFloat = 1
+    /// 文字サイズ設定に追従するラベルの拡大上限。
+    static let labelFontMaximumScale: CGFloat = 1.5
+    /// 天体の縁からラベルまでの間隔。
+    static let labelGap: CGFloat = 5
+    /// 月・惑星・放射点・銀河系中心を描く高度の下限（度）。地平線より下は地面の上に浮いて見えるため描かない。
+    static let minimumDrawnObjectAltitude: Double = 0
+    /// タップ/クリックで天体を選択できる距離（pt）。
+    static let selectionHitRadius: CGFloat = 25
+    static let selectionRingRadius: CGFloat = 14
+    /// 現在時刻に追従しているときに表示時刻を進める間隔。
+    static let currentTimeFollowInterval: Duration = .seconds(30)
+    /// VoiceOver の調整操作 1 回で回す方位角（度）。
+    static let accessibilityAzimuthStep: Double = 15
+    /// VoiceOver で読み上げ・巡回する天体数の上限。
+    static let accessibilityObjectLimit = 8
     static let cardinalLabelBottomInset: CGFloat = 28
     static let cardinalLabelSidePadding: CGFloat = 12
     static let cardinalLabelHorizontalPadding: CGFloat = 8
@@ -45,6 +60,8 @@ enum StarMapPalette {
     static let canvasBackground = Color(red: 0.02, green: 0.04, blue: 0.12)
     static let groundFill = Color(red: 0.06, green: 0.04, blue: 0.02)
     static let meteorAccent = Color(red: 0.4, green: 1.0, blue: 0.7)
+    static let selectionRing = Color(red: 1.0, green: 0.84, blue: 0.35)
+    static let selectionRingOutline = Color.black.opacity(0.45)
     /// 星図の外（通常のウィンドウ背景）に置く文字用。ライトモードでは白地で読めるよう濃くする。
     static let meteorAccentOnSurface = Color.adaptive(light: surfaceAccentLight, dark: meteorAccent)
     /// 地形データ取得済みの表示色。星図の外の文字に使うため、ライトモードでは濃くする。
@@ -126,6 +143,67 @@ enum StarMapPalette {
             }
         }
         return (0.02, 0.04, 0.12)
+    }
+}
+
+// MARK: - Label Tone
+
+/// 空の明るさに合わせた星図ラベルの色合い。昼や薄明の明るい空でも名前と十字線が読めるようにする。
+enum StarMapLabelTone: Equatable {
+    /// 暗い空（天文薄明より暗い）。
+    case night
+    /// 薄明の空。白系のまま濃くする。
+    case twilight
+    /// 昼の明るい空。濃い色へ切り替える。
+    case daylight
+
+    /// 白文字と濃色文字のコントラストが入れ替わる太陽高度（空色の輝度から求めた目安）。
+    static let daylightSunAltitude: Double = 7
+    static let twilightSunAltitude: Double = -12
+
+    init(sunAltitude: Double) {
+        if sunAltitude > Self.daylightSunAltitude {
+            self = .daylight
+        } else if sunAltitude > Self.twilightSunAltitude {
+            self = .twilight
+        } else {
+            self = .night
+        }
+    }
+
+    private static let daylightInk = Color(red: 0.04, green: 0.09, blue: 0.24)
+    private static let constellationTint = Color(red: 0.6, green: 0.8, blue: 1.0)
+
+    var constellationLabelColor: Color {
+        switch self {
+        case .night: return Self.constellationTint.opacity(0.52)
+        case .twilight: return Self.constellationTint.opacity(0.85)
+        case .daylight: return Self.daylightInk.opacity(0.7)
+        }
+    }
+
+    var starLabelColor: Color {
+        switch self {
+        case .night: return .white.opacity(0.65)
+        case .twilight: return .white.opacity(0.9)
+        case .daylight: return Self.daylightInk.opacity(0.85)
+        }
+    }
+
+    var crosshairColor: Color {
+        switch self {
+        case .night: return .white.opacity(0.5)
+        case .twilight: return .white.opacity(0.75)
+        case .daylight: return Self.daylightInk.opacity(0.7)
+        }
+    }
+
+    func planetLabelColor(base: Color) -> Color {
+        switch self {
+        case .night: return base.opacity(0.75)
+        case .twilight: return base.opacity(0.95)
+        case .daylight: return Self.daylightInk.opacity(0.85)
+        }
     }
 }
 

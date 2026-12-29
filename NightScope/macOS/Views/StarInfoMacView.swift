@@ -7,7 +7,7 @@ struct StarInfoMacView: View {
     let starPosition: StarPosition
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
             // 名前・見出し
             HStack(alignment: .firstTextBaseline) {
                 Image(systemName: "star.fill")
@@ -18,17 +18,23 @@ struct StarInfoMacView: View {
 
             Divider()
 
-            // 等級
-            infoRow(icon: "sparkles", label: L10n.tr("等級"), value: String(format: "%.1f", starPosition.star.magnitude))
-
-            // 現在の位置
-            infoRow(icon: "arrow.up.circle", label: L10n.tr("仰角"),
-                    value: DisplayFormat.degrees(starPosition.altitude))
-            infoRow(icon: "arrow.clockwise.circle", label: L10n.tr("方位"),
-                    value: azimuthText)
+            // 見出し列の幅は言語で変わるため固定せず、Grid に最も長い見出しへ合わせさせる。
+            Grid(alignment: .leading, horizontalSpacing: Spacing.sm, verticalSpacing: Spacing.xs) {
+                infoRow(
+                    icon: "sparkles",
+                    label: L10n.tr("等級"),
+                    value: L10n.number(starPosition.star.magnitude, fractionDigits: 1)
+                )
+                infoRow(
+                    icon: "arrow.up.circle",
+                    label: L10n.tr("仰角"),
+                    value: DisplayFormat.degrees(starPosition.altitude)
+                )
+                infoRow(icon: "arrow.clockwise.circle", label: L10n.tr("方位"), value: azimuthText)
+            }
 
             // 地平線上/下
-            HStack(spacing: 4) {
+            HStack(spacing: Spacing.xxs) {
                 Image(systemName: starPosition.altitude > 0 ? "checkmark.circle.fill" : "xmark.circle.fill")
                     .foregroundStyle(starPosition.altitude > 0 ? .green : .secondary)
                 Text(starPosition.altitude > 0 ? L10n.tr("地平線の上") : L10n.tr("地平線の下"))
@@ -44,7 +50,8 @@ struct StarInfoMacView: View {
                 .foregroundStyle(.secondary)
         }
         .padding()
-        .frame(width: 240)
+        .frame(minWidth: Self.minimumWidth, alignment: .leading)
+        .fixedSize()
     }
 
     private var displayName: String {
@@ -60,13 +67,15 @@ struct StarInfoMacView: View {
 
     /// 各項目を行単位で揃え、値を読み取りやすくする。
     private func infoRow(icon: String, label: String, value: String) -> some View {
-        HStack {
+        GridRow {
             Label(label, systemImage: icon)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
-                .frame(width: 70, alignment: .leading)
             Text(value)
                 .font(.subheadline.monospacedDigit())
         }
     }
+
+    /// ポップオーバーの最小幅。内容が長い言語ではこれより広がる。
+    private static let minimumWidth: CGFloat = 240
 }

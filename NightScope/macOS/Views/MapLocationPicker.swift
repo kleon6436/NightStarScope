@@ -221,6 +221,7 @@ struct MapLocationPicker: View, Equatable {
             .buttonStyle(.glass)
             .padding(Spacing.xs)
             .disabled(isLocating)
+            .help(L10n.tr("現在地を取得"))
             .accessibilityLabel(L10n.tr("現在地を取得"))
             .accessibilityHint(L10n.tr("地図を現在地へ移動します"))
         }

@@ -26,8 +26,36 @@ enum Placeholder {
 
 enum DisplayFormat {
     /// 角度（度）を度記号付きの表示文字列にする（例: "12.3°"）。
+    /// 小数点は利用者の地域設定に合わせる（`L10n.format` で出す他の数値と揃える）。
     static func degrees(_ degrees: Double, fractionDigits: Int = 1) -> String {
-        String(format: "%.\(fractionDigits)f°", degrees)
+        L10n.number(degrees, fractionDigits: fractionDigits) + "°"
+    }
+
+    /// 時間の長さを単位付きの表示文字列にする（ja: "9.0時間" / en: "9.0 hr"）。
+    /// 暗夜や観測窓の長さはカード・タイムライン・予報のどこでもこの表記に揃える。
+    static func hours(
+        _ hours: Double,
+        fractionDigits: Int = 1,
+        locale: Locale = .autoupdatingCurrent
+    ) -> String {
+        Measurement(value: hours, unit: UnitDuration.hours).formatted(
+            .measurement(
+                width: .abbreviated,
+                usage: .asProvided,
+                numberFormatStyle: .number.precision(.fractionLength(fractionDigits))
+            )
+            .locale(locale)
+        )
+    }
+
+    /// 緯度・経度を固定書式（小数点はピリオド）で並べる（例: "35.6812°, 139.7671°"）。
+    /// 小数点がカンマの地域設定でも、区切りのカンマと紛れないようにする。
+    static func coordinate(latitude: Double, longitude: Double, fractionDigits: Int = 4) -> String {
+        let style = FloatingPointFormatStyle<Double>.number
+            .precision(.fractionLength(fractionDigits))
+            .grouping(.never)
+            .locale(Locale(identifier: "en_US_POSIX"))
+        return "\(latitude.formatted(style))°, \(longitude.formatted(style))°"
     }
 }
 

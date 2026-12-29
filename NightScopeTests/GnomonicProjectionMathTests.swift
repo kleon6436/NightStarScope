@@ -95,6 +95,34 @@ final class GnomonicProjectionMathTests: XCTestCase {
         XCTAssertEqual(result.az, 90, accuracy: 1e-10)
     }
 
+    func testAdjustedCenterAtHorizonRotatesByDragAngle() {
+        // 高度 0° では補正が掛からず、横へ scale ぶんドラッグすると 45° 回る。
+        let result = GnomonicProjectionMath.adjustedCenter(
+            altitude: 0, azimuth: 90,
+            translation: CGSize(width: 200, height: 0), scale: 200
+        )
+        XCTAssertEqual(result.az, 45, accuracy: 1e-9)
+        XCTAssertEqual(result.alt, 0, accuracy: 1e-9)
+    }
+
+    func testAdjustedCenterAtAltitude60DoublesAzimuthChange() {
+        // cos(60°) = 0.5 なので、同じドラッグ量で方位は 2 倍（90°）回る。
+        let result = GnomonicProjectionMath.adjustedCenter(
+            altitude: 60, azimuth: 180,
+            translation: CGSize(width: 200, height: 0), scale: 200
+        )
+        XCTAssertEqual(result.az, 90, accuracy: 1e-9)
+    }
+
+    func testAdjustedCenterNearZenithLimitsAzimuthGain() {
+        // 高度 89° でも増幅は 1 / 0.2 = 5 倍まで。45° × 5 = 225° 回り、0° から 135° になる。
+        let result = GnomonicProjectionMath.adjustedCenter(
+            altitude: 89, azimuth: 0,
+            translation: CGSize(width: 200, height: 0), scale: 200
+        )
+        XCTAssertEqual(result.az, 135, accuracy: 1e-9)
+    }
+
     func testAdjustedCenterAltitudeClampedAt89() {
         let result = GnomonicProjectionMath.adjustedCenter(
             altitude: 85, azimuth: 0,

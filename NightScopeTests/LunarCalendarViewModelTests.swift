@@ -83,10 +83,32 @@ final class LunarCalendarViewModelTests: XCTestCase {
         let calendar = ObservationTimeZone.gregorianCalendar(timeZone: tokyo)
         for _ in 0..<13 {
             let firstDay = viewModel.days.compactMap { $0 }.first!
-            let expectedBlanks = calendar.component(.weekday, from: firstDay.date) - 1
+            // 週の始まりは実行環境の地域設定に従うため、その曜日からの差で数える。
+            let weekday = calendar.component(.weekday, from: firstDay.date)
+            let expectedBlanks = (weekday - viewModel.firstWeekday + 7) % 7
             XCTAssertEqual(viewModel.days.prefix { $0 == nil }.count, expectedBlanks)
             XCTAssertEqual(calendar.component(.day, from: firstDay.date), 1)
             viewModel.shiftMonth(by: 1)
+        }
+    }
+
+    /// 2026-10-01 は木曜。日曜始まりなら空白 4、月曜始まりなら 3、土曜始まりなら 5。
+    func test_days_leadingBlankCountFollowsFirstWeekday() {
+        let today = localDate(2026, 10, 13, in: tokyo)
+        let expectedBlanksByFirstWeekday = [1: 4, 2: 3, 7: 5]
+        for (firstWeekday, expectedBlanks) in expectedBlanksByFirstWeekday {
+            let viewModel = LunarCalendarViewModel(
+                latitude: 35.68,
+                timeZone: tokyo,
+                firstWeekday: firstWeekday,
+                currentObservationDate: { today }
+            )
+            XCTAssertEqual(
+                viewModel.days.prefix { $0 == nil }.count,
+                expectedBlanks,
+                "firstWeekday \(firstWeekday)"
+            )
+            XCTAssertEqual(viewModel.days.compactMap { $0 }.count, 31)
         }
     }
 

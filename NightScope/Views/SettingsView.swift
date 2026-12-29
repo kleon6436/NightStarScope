@@ -3,12 +3,9 @@ import SwiftUI
 /// アプリ全体の表示設定とデータソース情報をまとめる設定画面。
 /// - Note: プラットフォーム固有のセクション（iOS のコンパスなど）は、各ターゲットの呼び出し側から `platformSections` で渡す。
 struct SettingsView<PlatformSections: View>: View {
-    @AppStorage("windSpeedUnit") private var windSpeedUnit: String = WindSpeedUnit.kmh.rawValue
-    @AppStorage(AppSettingsKeys.iCloudSyncEnabled) private var iCloudSyncEnabled: Bool = false
     @Bindable private var observationModePreference: ObservationModePreference
     private let favoriteSyncReconciler: FavoriteSyncReconciler?
     private let platformSections: PlatformSections
-    @State private var isFavoriteImportPresented = false
 
     init(
         observationModePreference: ObservationModePreference = ObservationModePreference(),
@@ -21,56 +18,57 @@ struct SettingsView<PlatformSections: View>: View {
     }
 
     var body: some View {
+        #if os(macOS)
+        tabContent
+        #else
         formContent
             .navigationTitle("設定")
             .inlineNavigationTitleDisplay()
+        #endif
     }
 
+    #if os(macOS)
+    /// macOS は設定ウィンドウの慣習に合わせ、種類ごとのタブに分ける。
+    private var tabContent: some View {
+        TabView {
+            Tab("一般", systemImage: "gearshape") {
+                settingsForm {
+                    SettingsWeatherSection()
+                    SettingsObservationModeSection(observationModePreference: observationModePreference)
+                    platformSections
+                }
+            }
+            Tab("星空マップ", systemImage: AppIcons.Astronomy.sparkles) {
+                settingsForm {
+                    StarMapDisplaySettingsSection()
+                }
+            }
+            Tab("同期", systemImage: "icloud") {
+                settingsForm {
+                    SettingsSyncSection(reconciler: favoriteSyncReconciler)
+                }
+            }
+            Tab("情報", systemImage: "info.circle") {
+                settingsForm {
+                    SettingsAboutSections()
+                }
+            }
+        }
+        .frame(width: SettingsLayout.macWindowWidth, height: SettingsLayout.macWindowHeight)
+    }
+
+    private func settingsForm<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        Form(content: content)
+            .formStyle(.grouped)
+    }
+    #else
     private var formContent: some View {
         Form {
-            Section("iCloud 同期") {
-                Toggle("お気に入り地点を同期する", isOn: $iCloudSyncEnabled)
-                if iCloudSyncEnabled {
-                    Text("macOS・iPhone でお気に入りが共有されます。変更は次回起動後に反映されます。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                if let favoriteSyncReconciler {
-                    FavoriteSyncSettingsRows(reconciler: favoriteSyncReconciler) {
-                        isFavoriteImportPresented = true
-                    }
-                }
-            }
-
-            Section("天気表示") {
-                Picker("風速単位", selection: $windSpeedUnit) {
-                    ForEach(WindSpeedUnit.allCases) { unit in
-                        Text(unit.label).tag(unit.rawValue)
-                    }
-                }
-            }
-
-            #if os(macOS)
-            Section("観測モード") {
-                Picker("モード", selection: $observationModePreference.mode) {
-                    ForEach(ObservationMode.allCases) { mode in
-                        Label(L10n.tr(mode.titleKey), systemImage: mode.iconSystemName)
-                            .tag(mode)
-                    }
-                }
-
-                Text(L10n.tr(observationModePreference.mode.descriptionKey))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            #endif
-
+            SettingsSyncSection(reconciler: favoriteSyncReconciler)
+            SettingsWeatherSection()
             StarMapDisplaySettingsSection()
-
             platformSections
 
-            #if os(iOS)
             Section("情報") {
                 NavigationLink {
                     SettingsAboutView()
@@ -78,25 +76,17 @@ struct SettingsView<PlatformSections: View>: View {
                     Label("データソースとクレジット", systemImage: "info.circle")
                 }
             }
-            #else
-            SettingsAboutSections()
-            #endif
         }
         .formStyle(.grouped)
-        .onAppear {
-            favoriteSyncReconciler?.refresh()
-        }
-        .sheet(isPresented: $isFavoriteImportPresented) {
-            if let favoriteSyncReconciler {
-                FavoriteSyncImportView(reconciler: favoriteSyncReconciler)
-            }
-        }
-        #if os(macOS)
-        .frame(width: 420, alignment: .top)
-        .padding(.vertical, Spacing.sm)
-        #endif
     }
+    #endif
+}
 
+private enum SettingsLayout {
+    /// macOS の設定ウィンドウの幅
+    static let macWindowWidth: CGFloat = 520
+    /// macOS の設定ウィンドウの高さ。タブを切り替えてもウィンドウの大きさが変わらないよう固定する。
+    static let macWindowHeight: CGFloat = 460
 }
 
 extension SettingsView where PlatformSections == EmptyView {
@@ -111,6 +101,79 @@ extension SettingsView where PlatformSections == EmptyView {
         )
     }
 }
+
+/// お気に入りの iCloud 同期。切り替えは次回起動後に反映されるため、その旨をトグルのそばに常に出す。
+private struct SettingsSyncSection: View {
+    @AppStorage(AppSettingsKeys.iCloudSyncEnabled) private var iCloudSyncEnabled: Bool = false
+    let reconciler: FavoriteSyncReconciler?
+    @State private var isFavoriteImportPresented = false
+
+    var body: some View {
+        Section("iCloud 同期") {
+            Toggle("お気に入り地点を同期する", isOn: $iCloudSyncEnabled)
+                .onAppear {
+                    reconciler?.refresh()
+                }
+                .sheet(isPresented: $isFavoriteImportPresented) {
+                    if let reconciler {
+                        FavoriteSyncImportView(reconciler: reconciler)
+                    }
+                }
+            Text(L10n.format("macOS・iPhone でお気に入りを共有します。切り替えは %@ を次に起動したときに反映されます。", AppDisplayName.current))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if reconciler?.isPendingRestart == true {
+                // 切り替えた直後は何も起きないように見えるため、まだ反映されていないことを明示する。
+                Label(L10n.format("この変更はまだ反映されていません。%@ を再起動してください。", AppDisplayName.current), systemImage: "arrow.clockwise.circle")
+                    .font(.callout)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let reconciler {
+                FavoriteSyncSettingsRows(reconciler: reconciler) {
+                    isFavoriteImportPresented = true
+                }
+            }
+        }
+    }
+}
+
+private struct SettingsWeatherSection: View {
+    @AppStorage("windSpeedUnit") private var windSpeedUnit: String = WindSpeedUnit.kmh.rawValue
+
+    var body: some View {
+        Section("天気表示") {
+            Picker("風速単位", selection: $windSpeedUnit) {
+                ForEach(WindSpeedUnit.allCases) { unit in
+                    Text(unit.label).tag(unit.rawValue)
+                }
+            }
+        }
+    }
+}
+
+#if os(macOS)
+private struct SettingsObservationModeSection: View {
+    @Bindable var observationModePreference: ObservationModePreference
+
+    var body: some View {
+        Section("観測モード") {
+            Picker("モード", selection: $observationModePreference.mode) {
+                ForEach(ObservationMode.allCases) { mode in
+                    Label(L10n.tr(mode.titleKey), systemImage: mode.iconSystemName)
+                        .tag(mode)
+                }
+            }
+
+            Text(L10n.tr(observationModePreference.mode.descriptionKey))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+#endif
 
 /// iCloud 同期セクションの差分件数と、選んで追加・取り込む導線。一覧が0件のときは出さない。
 /// iCloud モードでは、自動追加されなかった地点（v1 からの残りや、古い一覧の保存で iCloud から消えた地点など）の安全網になる。
@@ -224,12 +287,9 @@ private struct SettingsAboutSections: View {
 
     var body: some View {
         Section("データソースとクレジット") {
-            VStack(alignment: .leading, spacing: 12) {
-                ForEach(dataSources) { dataSource in
-                    DataSourceRow(dataSource: dataSource)
-                }
+            ForEach(dataSources) { dataSource in
+                DataSourceRow(dataSource: dataSource)
             }
-            .padding(.vertical, 4)
         }
 
         Section("アプリ情報") {
@@ -275,11 +335,17 @@ private struct SettingsDataSourceLink: Identifiable {
     }
 }
 
+/// データソース 1 件ぶんの行。ライセンス文と帰属表示は長いため、開いたときだけ見せる。
 private struct DataSourceRow: View {
     let dataSource: SettingsDataSource
+    @State private var isLegalTextExpanded = false
+
+    private var hasLegalText: Bool {
+        dataSource.license != nil || dataSource.attribution != nil || !dataSource.links.isEmpty
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: Spacing.xxs) {
             Text(dataSource.title)
                 .font(.subheadline)
                 .fontWeight(.medium)
@@ -289,38 +355,52 @@ private struct DataSourceRow: View {
             Text(dataSource.detail)
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            if let license = dataSource.license {
-                Text(license)
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-            }
             if let note = dataSource.note {
                 Text(note)
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
-            if let attribution = dataSource.attribution {
-                Text(verbatim: attribution)
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-            }
-            if !dataSource.links.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(dataSource.links) { link in
-                        Link(destination: link.destination) {
-                            Label {
-                                Text(link.title)
-                                    .multilineTextAlignment(.leading)
-                            } icon: {
-                                Image(systemName: "arrow.up.right.square")
-                            }
-                            .font(.caption2)
-                        }
-                        .fixedSize(horizontal: false, vertical: true)
-                    }
+            if hasLegalText {
+                DisclosureGroup(isExpanded: $isLegalTextExpanded) {
+                    legalText
+                } label: {
+                    Text("ライセンスと帰属表示")
+                        .font(.caption)
                 }
             }
         }
+        .padding(.vertical, Spacing.xxs)
+    }
+
+    private var legalText: some View {
+        VStack(alignment: .leading, spacing: Spacing.xxs) {
+            if let license = dataSource.license {
+                Text(license)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if let attribution = dataSource.attribution {
+                Text(verbatim: attribution)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(dataSource.links) { link in
+                Link(destination: link.destination) {
+                    Label {
+                        Text(link.title)
+                            .multilineTextAlignment(.leading)
+                    } icon: {
+                        Image(systemName: "arrow.up.right.square")
+                    }
+                    .font(.caption)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, Spacing.xxs)
     }
 }
 

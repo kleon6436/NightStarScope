@@ -39,6 +39,62 @@ final class FavoriteTonightScoreProviderTests: XCTestCase {
         XCTAssertEqual(weatherService.fetchCount, 2)
     }
 
+    func test_refreshIfNeeded_storesScoreForEveryObservationMode() async throws {
+        let favorite = makeFavorite(name: "Tokyo", latitude: 35.0, longitude: 135.0)
+        let weatherService = MockTonightWeatherService()
+        let calculationService = MockNightCalculationService()
+        await calculationService.enqueueUpcomingNights([makeNightSummary(date: baseDate, withWindow: true)])
+        weatherService.register(favorite: favorite, dates: [baseDate])
+        let provider = FavoriteTonightScoreProvider(
+            weatherService: weatherService,
+            lightPollutionService: MockLightPollutionService(bortleByCoordinate: ["35.0000,135.0000": 3.0]),
+            calculationService: calculationService,
+            referenceDateProvider: { [baseDate] in baseDate }
+        )
+
+        await provider.refreshIfNeeded(favorites: [favorite])
+
+        let score = try XCTUnwrap(provider.score(for: favorite.id))
+        XCTAssertEqual(Set(score.scoresByMode.keys), Set(ObservationMode.allCases))
+        XCTAssertEqual(score.scoresByMode[.general], score.score)
+        for mode in ObservationMode.allCases {
+            let adjusted = score.adjusted(for: mode)
+            XCTAssertEqual(adjusted.score, score.scoresByMode[mode])
+            XCTAssertEqual(adjusted.tier, StarGazingIndex.tier(forScore: adjusted.score))
+        }
+    }
+
+    func test_sidebarFavoriteTonightScores_followObservationMode() async throws {
+        let favorite = makeFavorite(name: "Tokyo", latitude: 35.0, longitude: 135.0)
+        let weatherService = MockTonightWeatherService()
+        let calculationService = MockNightCalculationService()
+        await calculationService.enqueueUpcomingNights([makeNightSummary(date: baseDate, withWindow: true)])
+        weatherService.register(favorite: favorite, dates: [baseDate])
+        let provider = FavoriteTonightScoreProvider(
+            weatherService: weatherService,
+            lightPollutionService: MockLightPollutionService(bortleByCoordinate: ["35.0000,135.0000": 3.0]),
+            calculationService: calculationService,
+            referenceDateProvider: { [baseDate] in baseDate }
+        )
+        await provider.refreshIfNeeded(favorites: [favorite])
+        let base = try XCTUnwrap(provider.score(for: favorite.id))
+
+        var mode = ObservationMode.general
+        let sidebar = SidebarViewModel(
+            locationController: MockLocationController(),
+            lightPollutionService: MockLightPollutionService(),
+            favoriteStore: InMemoryFavoriteStore(favorites: [favorite]),
+            tonightScoreProvider: provider,
+            observationModeProvider: { mode }
+        )
+
+        XCTAssertEqual(sidebar.favoriteTonightScores[favorite.id]?.score, base.score)
+        for candidate in ObservationMode.allCases {
+            mode = candidate
+            XCTAssertEqual(sidebar.favoriteTonightScores[favorite.id]?.score, base.scoresByMode[candidate])
+        }
+    }
+
     func test_refreshIfNeeded_scoresEveryFavoriteInOneRefresh() async {
         let favorites = (0..<8).map { offset in
             makeFavorite(name: "Loc\(offset)", latitude: 30.0 + Double(offset), longitude: 135.0)

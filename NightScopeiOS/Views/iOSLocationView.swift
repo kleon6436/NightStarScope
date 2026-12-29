@@ -10,6 +10,12 @@ struct iOSLocationView: View {
     var favoriteSyncReconciler: FavoriteSyncReconciler?
     @FocusState private var isSearchFocused: Bool
     @State private var locationInputMode: LocationInputMode = .map
+    /// お気に入りの星を押すたびに増やし、触覚フィードバックとシンボルの動きを起こす。
+    @State private var favoriteToggleTrigger = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// 検索結果 2 行分の高さ。文字サイズに合わせて広げ、大きな文字でも行の途中で切れないようにする。
+    @ScaledMetric(relativeTo: .body)
+    private var searchResultsMaxHeight = IOSDesignTokens.Location.searchResultsMaxHeight
 
     private var showLightPollution: Bool {
         // モード切り替えでも同じ地図を使うため、表示の差分だけをここで判定する。
@@ -21,7 +27,6 @@ struct iOSLocationView: View {
             GeometryReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: Spacing.sm) {
-                        headerSection
                         searchSection
                         searchResultsList
                         mapArea
@@ -33,7 +38,6 @@ struct iOSLocationView: View {
                         )
                     }
                     .padding(.horizontal, Spacing.sm)
-                    .padding(.top, Spacing.sm)
                     .frame(maxWidth: .infinity, minHeight: proxy.size.height, alignment: .topLeading)
                 }
                 .scrollDismissesKeyboard(.interactively)
@@ -52,11 +56,19 @@ struct iOSLocationView: View {
                     Text(error.localizedDescription)
                 }
             }
+            .navigationTitle(L10n.tr("場所"))
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    currentLocationButton
+                }
+            }
         }
         .onChange(of: scenePhase) { _, newPhase in
             guard newPhase == .active else { return }
             sidebarViewModel.refreshLocationAuthorizationState()
         }
+        .sensoryFeedback(.selection, trigger: locationInputMode)
+        .sensoryFeedback(.impact(weight: .light), trigger: favoriteToggleTrigger)
     }
 
     @ViewBuilder
@@ -66,35 +78,21 @@ struct iOSLocationView: View {
         }
     }
 
-    private var headerSection: some View {
-        iOSTabHeaderView(
-            title: L10n.tr("場所"),
-            horizontalPadding: Spacing.xs
-        ) {
-            Text("場所を検索")
-                .font(.subheadline)
-                .lineLimit(1)
-        } trailing: {
-            Button {
-                isSearchFocused = false
-                sidebarViewModel.requestCurrentLocation()
-            } label: {
-                Group {
-                    if sidebarViewModel.isLocating {
-                        ProgressView()
-                            .controlSize(.small)
-                    } else {
-                        Image(systemName: "location.fill")
-                            .font(.headline)
-                    }
-                }
-                .frame(width: 44, height: 44)
+    private var currentLocationButton: some View {
+        Button {
+            isSearchFocused = false
+            sidebarViewModel.requestCurrentLocation()
+        } label: {
+            if sidebarViewModel.isLocating {
+                ProgressView()
+                    .controlSize(.small)
+            } else {
+                Image(systemName: "location.fill")
             }
-            .buttonStyle(.glass)
-            .disabled(sidebarViewModel.isLocating)
-            .accessibilityLabel(L10n.tr("現在地を取得"))
-            .accessibilityHint(L10n.tr("地図を現在地へ移動します"))
         }
+        .disabled(sidebarViewModel.isLocating)
+        .accessibilityLabel(L10n.tr("現在地を取得"))
+        .accessibilityHint(L10n.tr("地図を現在地へ移動します"))
     }
 
     private var searchSection: some View {
@@ -130,8 +128,9 @@ struct iOSLocationView: View {
                 ScrollView {
                     searchResultsContent(results)
                 }
-                .scrollIndicators(.hidden)
-                .frame(maxHeight: IOSDesignTokens.Location.searchResultsMaxHeight)
+                // 続きがあることが分かるよう、表示時にスクロールインジケータを一度見せる。
+                .scrollIndicatorsFlash(onAppear: true)
+                .frame(maxHeight: searchResultsMaxHeight)
             } else {
                 searchResultsContent(results)
             }
@@ -141,9 +140,10 @@ struct iOSLocationView: View {
 
     private func searchResultsContent(_ results: [MKMapItem]) -> some View {
         VStack(spacing: 0) {
-            ForEach(Array(results.enumerated()), id: \.offset) { index, item in
+            // 並び順ではなく項目そのものを識別子にし、結果が入れ替わったときに別の行と取り違えないようにする。
+            ForEach(results, id: \.self) { item in
                 searchResultRow(item)
-                if index < results.count - 1 {
+                if item !== results.last {
                     Divider()
                 }
             }
@@ -160,7 +160,7 @@ struct iOSLocationView: View {
                 subtitleFont: .caption,
                 lineSpacing: IOSDesignTokens.Location.searchResultLineSpacing,
                 titleFallback: L10n.tr("不明な場所"),
-                iconWidth: 18
+                iconWidth: IOSDesignTokens.Location.searchResultIconWidth
             )
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, Spacing.sm)
@@ -236,15 +236,15 @@ struct iOSLocationView: View {
             .lineLimit(1)
             Spacer()
             Button {
+                favoriteToggleTrigger += 1
                 sidebarViewModel.toggleCurrentLocationFavorite()
             } label: {
-                Image(
-                    systemName: sidebarViewModel.isCurrentLocationFavorited
-                        ? "star.fill" : "star"
-                )
-                .foregroundStyle(
-                    sidebarViewModel.isCurrentLocationFavorited ? .yellow : .secondary
-                )
+                favoriteStarIcon
+                    .frame(
+                        minWidth: IOSDesignTokens.minimumTapTarget,
+                        minHeight: IOSDesignTokens.minimumTapTarget
+                    )
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(
@@ -266,10 +266,28 @@ struct iOSLocationView: View {
                         sidebarViewModel.retryLightPollution()
                     }
                     .font(.caption)
-                    .buttonStyle(.plain)
                     .foregroundStyle(.secondary)
+                    .frame(minHeight: IOSDesignTokens.minimumTapTarget)
+                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
                 }
             }
+        }
+    }
+
+    /// お気に入りの星。黄色は明るいカード面で読みにくいため、登録済みはアクセントカラーで示す。
+    @ViewBuilder
+    private var favoriteStarIcon: some View {
+        let isFavorited = sidebarViewModel.isCurrentLocationFavorited
+        let icon = Image(systemName: isFavorited ? "star.fill" : "star")
+            .foregroundStyle(isFavorited ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
+
+        if reduceMotion {
+            icon
+        } else {
+            icon
+                .contentTransition(.symbolEffect(.replace))
+                .symbolEffect(.bounce, value: favoriteToggleTrigger)
         }
     }
 
@@ -395,6 +413,10 @@ private struct LocationSearchField: View {
             TextField("場所を検索", text: $searchText)
                 .textFieldStyle(.plain)
                 .focused(isSearchFocused)
+                // 地名は辞書に無い語が多く、自動修正や先頭の大文字化が入力を壊すため切る。
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .submitLabel(.search)
                 .accessibilityLabel(L10n.tr("場所を検索"))
 
             if isSearching {
@@ -407,8 +429,15 @@ private struct LocationSearchField: View {
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(.secondary)
+                        .frame(
+                            minWidth: IOSDesignTokens.minimumTapTarget,
+                            minHeight: IOSDesignTokens.minimumTapTarget
+                        )
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                // 当たり判定を広げたぶんで検索欄の高さが変わらないよう、欄の上下余白を相殺する。
+                .padding(.vertical, -Spacing.xs)
                 .accessibilityLabel(L10n.tr("検索語を消去"))
             }
         }
@@ -423,6 +452,9 @@ private struct LocationSearchField: View {
 private struct iOSFavoritesSection: View {
     let viewModel: SidebarViewModel
     let onSelect: (FavoriteLocation) -> Void
+    /// 1 行の見込みの高さ。文字サイズに合わせて広げ、大きな文字でも行の途中で切れないようにする。
+    @ScaledMetric(relativeTo: .body)
+    private var rowHeight = IOSDesignTokens.Location.estimatedFavoriteRowHeight
 
     private var needsScroll: Bool {
         // 表示件数が多いときだけ ScrollView を有効にして、短い一覧の高さを無駄に伸ばさない。
@@ -431,9 +463,8 @@ private struct iOSFavoritesSection: View {
 
     private var favoritesListHeight: CGFloat {
         // 高さを固定して、行数変化で下部バー全体が大きく揺れないようにする。
-        let rowHeight = IOSDesignTokens.Location.estimatedFavoriteRowHeight
-        let contentHeight = CGFloat(viewModel.favorites.count) * rowHeight
-        return min(contentHeight, IOSDesignTokens.Location.favoritesMaxHeight)
+        let visibleCount = min(viewModel.favorites.count, IOSDesignTokens.Location.favoritesVisibleCount)
+        return CGFloat(visibleCount) * rowHeight
     }
 
     var body: some View {
@@ -450,16 +481,12 @@ private struct iOSFavoritesSection: View {
                         ForEach(viewModel.favorites) { favorite in
                             Button { onSelect(favorite) } label: {
                                 HStack {
-                                    VStack(alignment: .leading, spacing: 2) {
+                                    VStack(alignment: .leading, spacing: IOSDesignTokens.Location.favoriteRowLineSpacing) {
                                         Text(favorite.name)
                                             .font(.body)
                                             .lineLimit(1)
                                         Text(
-                                            L10n.format(
-                                                "%.4f, %.4f",
-                                                favorite.latitude,
-                                                favorite.longitude
-                                            )
+                                            DisplayFormat.coordinate(latitude: favorite.latitude, longitude: favorite.longitude)
                                         )
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
@@ -471,6 +498,7 @@ private struct iOSFavoritesSection: View {
                                 }
                                 .padding(.horizontal, Spacing.sm)
                                 .padding(.vertical, Spacing.xs)
+                                .frame(minHeight: rowHeight)
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
@@ -496,6 +524,8 @@ private struct iOSFavoritesSection: View {
                     }
                 }
                 .scrollDisabled(!needsScroll)
+                // 表示件数より多いときは、続きがあることが分かるようインジケータを一度見せる。
+                .scrollIndicatorsFlash(onAppear: needsScroll)
                 .frame(height: favoritesListHeight)
                 .iOSMaterialPanel()
             }

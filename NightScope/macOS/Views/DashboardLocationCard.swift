@@ -9,6 +9,8 @@ struct DashboardLocationCard: View {
     let dates: [Date]
     let mapSnapshotCache: MapSnapshotCache
     let onSelect: (UUID, Date) -> Void
+    /// お気に入りには残したまま、ダッシュボードの比較対象から外す。
+    let onRemoveFromDashboard: (UUID) -> Void
     let onDelete: (UUID) -> Void
     @ScaledMetric(relativeTo: .body) private var adaptiveMinimumCellWidth: CGFloat = 42
     @State private var showDeleteAlert = false
@@ -29,6 +31,19 @@ struct DashboardLocationCard: View {
         .contentCard()
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .contextMenu {
+            if let firstDate = dates.first {
+                Button {
+                    onSelect(location.id, firstDate)
+                } label: {
+                    Label(L10n.tr("メインウィンドウで開く"), systemImage: "macwindow")
+                }
+            }
+            Button {
+                onRemoveFromDashboard(location.id)
+            } label: {
+                Label(L10n.tr("ダッシュボードから外す"), systemImage: "minus.circle")
+            }
+            Divider()
             Button(role: .destructive) {
                 showDeleteAlert = true
             } label: {
@@ -63,11 +78,7 @@ struct DashboardLocationCard: View {
                     .lineLimit(2)
 
                 Text(
-                    L10n.format(
-                        "%.4f°, %.4f°",
-                        location.latitude,
-                        location.longitude
-                    )
+                    DisplayFormat.coordinate(latitude: location.latitude, longitude: location.longitude)
                 )
                 .font(.caption2)
                 .foregroundStyle(.secondary)
@@ -240,6 +251,12 @@ private struct DashboardDayColumn: View {
         return L10n.percent(Double(illumination))
     }
 
+    /// 月の輝面比の説明。数値だけでは雲量や降水確率と見分けられないため、ツールチップで補う。
+    private var moonTooltip: String? {
+        guard cell?.nightSummary != nil else { return nil }
+        return L10n.format("輝面比 %@", moonText)
+    }
+
     /// 夜間最低気温（例: `6°`）。天気データのないセルでは nil。
     private var lowTemperatureText: String? {
         guard let low = cell?.weather?.nightTemperatureRange?.lowerBound else { return nil }
@@ -294,11 +311,17 @@ private struct DashboardDayColumn: View {
             }
             .accessibilityHidden(true)
 
-            Text(moonText)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .accessibilityHidden(true)
+            HStack(spacing: Self.moonIconSpacing) {
+                if let summary = cell?.nightSummary {
+                    Image(systemName: summary.moonPhaseIcon)
+                }
+                Text(moonText)
+                    .lineLimit(1)
+            }
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+            .panelTooltip(moonTooltip)
+            .accessibilityHidden(true)
         }
         .frame(maxWidth: .infinity)
     }
@@ -321,38 +344,28 @@ private struct DashboardDayColumn: View {
 
                 switch cell?.loadState ?? .idle {
                 case .loading, .idle:
-                    ProgressView()
-                        .controlSize(.small)
+                    // 進行表示はツールバーの更新ボタンに 1 つだけ出す。セルごとには出さない。
+                    Text(verbatim: Placeholder.dash)
+                        .font(.body.monospacedDigit())
+                        .foregroundStyle(.secondary)
                 case .failed:
-                    VStack(spacing: 2) {
-                        Image(systemName: "exclamationmark.circle.fill")
-                            .font(.caption)
-                        Text(L10n.tr("取得失敗"))
-                            .font(.caption2)
-                    }
-                    .foregroundStyle(.red)
+                    // 幅の狭いセルでは文言が折り返すため、アイコンだけにして詳細はツールチップへ回す。
+                    Image(systemName: "exclamationmark.circle.fill")
+                        .font(.body)
+                        .foregroundStyle(.red)
                 case .loaded:
-                    VStack(spacing: 1) {
-                        HStack(spacing: 2) {
-                            if isBest {
-                                Image(systemName: "star.fill")
-                                    .font(.caption2)
-                            }
-                            Text(scoreText)
-                                .font(.body.monospacedDigit().bold())
-                        }
-                        .foregroundStyle(scoreForeground)
-
-                        if let score = cell?.index?.score {
-                            Text(L10n.format("スコア %d", score))
+                    HStack(spacing: Self.bestMarkSpacing) {
+                        if isBest {
+                            Image(systemName: "star.fill")
                                 .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
                         }
+                        Text(scoreText)
+                            .font(.body.monospacedDigit().bold())
                     }
+                    .foregroundStyle(scoreForeground)
                 }
             }
-            .frame(minHeight: 52)
+            .frame(minHeight: Self.scoreCellMinHeight)
         }
         .buttonStyle(.plain)
         .disabled((cell?.loadState ?? .idle) != .loaded)
@@ -360,6 +373,13 @@ private struct DashboardDayColumn: View {
         .accessibilityHint(L10n.tr("メインウィンドウで開く"))
         .panelTooltip(loadStateHelpText)
     }
+
+    /// スコアセルの最小高
+    private static let scoreCellMinHeight: CGFloat = 44
+    /// 最良地点の星印とスコアの間隔
+    private static let bestMarkSpacing: CGFloat = 2
+    /// 月相アイコンと輝面比の間隔
+    private static let moonIconSpacing: CGFloat = 2
 
     private var backgroundColor: Color {
         isBest ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.08)

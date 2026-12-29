@@ -1125,6 +1125,38 @@ final class AppControllerTests: XCTestCase {
         XCTAssertEqual(appController.selectedDate, tokyoDate(12, 0))
     }
 
+    /// 観測地を変えたとき、天気の応答を待たずに計算済みの当夜と予報を表示へ出す。
+    /// 星空指数は天気が届いてから確定し、それまでは計算中のままにする。
+    func test_locationChange_publishesNightBeforeWeatherArrives() async {
+        let locationController = makeTokyoLocationController()
+        let weatherService = GatedWeatherService()
+        let appController = AppController(
+            locationController: locationController,
+            weatherService: weatherService,
+            lightPollutionService: LightPollutionService(
+                gridData: makeTwoByTwoLightPollutionGrid(northWestBrightness: 0.0172, northEastBrightness: 0.172)
+            ),
+            calculationService: RequestedDaysNightCalculationService(),
+            now: { [self] in tokyoDate(13, 21) }
+        )
+
+        locationController.selectCoordinate(CLLocationCoordinate2D(latitude: 34.6937, longitude: 135.5023))
+
+        await waitUntil(timeout: 2.0) {
+            weatherService.isWaiting && appController.nightSummary != nil
+        }
+        XCTAssertEqual(appController.upcomingNights.count, ForecastConfiguration.upcomingNightCount)
+        XCTAssertNil(appController.starGazingIndex, "天気が届くまで指数は確定させない")
+        XCTAssertTrue(appController.isCalculating)
+
+        weatherService.release()
+
+        await waitUntil(timeout: 2.0) {
+            !appController.isCalculating && !appController.isUpcomingLoading
+        }
+        XCTAssertNotNil(appController.starGazingIndex)
+    }
+
     /// 東京の朝に「今日」を追ったままニューヨークへ移ると、暦日ではなく現地の観測日（まだ 8/12）を選ぶ。
     func test_locationChange_whileTrackingCurrentNight_reanchorsToNewLocationObservationDate() async {
         let locationController = makeTokyoLocationController()
@@ -1320,9 +1352,7 @@ final class AppControllerTests: XCTestCase {
             ),
             lightPollutionResult: LightPollutionService.FetchResult(
                 bortleClass: 4,
-                fetchFailed: false,
-                lastFetchedCoordinate: nil,
-                fetchedAt: Date()
+                fetchFailed: false
             ),
             starGazingIndex: StarGazingIndex.compute(
                 nightSummary: makeNightSummary(date: baseDate),
@@ -1824,9 +1854,7 @@ final class AppControllerForegroundRefreshTests: XCTestCase {
             ),
             lightPollutionResult: LightPollutionService.FetchResult(
                 bortleClass: nil,
-                fetchFailed: false,
-                lastFetchedCoordinate: nil,
-                fetchedAt: Date()
+                fetchFailed: false
             ),
             starGazingIndex: appController.makeStarGazingIndex(nightSummary: night, weatherByDate: [:], bortleClass: nil),
             upcomingIndexes: [:]
@@ -1877,6 +1905,57 @@ private final class CountingWeatherService: WeatherProviding {
 
     func fetchWeatherSnapshot(latitude: Double, longitude: Double, timeZone: TimeZone) async -> WeatherFetchResult {
         WeatherFetchResult(
+            weatherByDate: [:],
+            errorMessage: nil,
+            lastModifiedDate: nil,
+            locationKey: "",
+            timeZoneIdentifier: timeZone.identifier
+        )
+    }
+
+    func applyFetchResult(_ result: WeatherFetchResult) {}
+
+    func summary(for date: Date, from weatherByDate: [String: DayWeatherSummary], timeZone: TimeZone) -> DayWeatherSummary? {
+        nil
+    }
+
+    func isForecastOutOfRange(for date: Date, in weatherByDate: [String: DayWeatherSummary], timeZone: TimeZone) -> Bool {
+        false
+    }
+
+    func dateKey(_ date: Date, timeZone: TimeZone) -> String { "" }
+
+    func prepareForLocationChange(latitude: Double, longitude: Double, timeZone: TimeZone) {}
+}
+
+/// `fetchWeatherSnapshot` を `release()` まで待たせる天気サービス。応答の遅い回線を再現する。
+@MainActor
+@Observable
+private final class GatedWeatherService: WeatherProviding {
+    var weatherByDate: [String: DayWeatherSummary] = [:]
+    var isLoading = false
+    var errorMessage: String?
+    var currentTemperatureCelsius: Double?
+
+    @ObservationIgnored private var continuations: [CheckedContinuation<Void, Never>] = []
+    @ObservationIgnored private var isReleased = false
+    var isWaiting: Bool { !continuations.isEmpty }
+
+    func release() {
+        isReleased = true
+        continuations.forEach { $0.resume() }
+        continuations = []
+    }
+
+    func fetchWeather(latitude: Double, longitude: Double, timeZone: TimeZone) async {}
+
+    func summary(for date: Date) -> DayWeatherSummary? { nil }
+
+    func fetchWeatherSnapshot(latitude: Double, longitude: Double, timeZone: TimeZone) async -> WeatherFetchResult {
+        if !isReleased {
+            await withCheckedContinuation { continuations.append($0) }
+        }
+        return WeatherFetchResult(
             weatherByDate: [:],
             errorMessage: nil,
             lastModifiedDate: nil,

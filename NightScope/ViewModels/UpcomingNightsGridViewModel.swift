@@ -47,6 +47,7 @@ final class UpcomingNightsGridViewModel {
     var selectedTimeZone: TimeZone { detailViewModel.selectedTimeZone }
     /// 天気サービス（@Observable）へ転送する。
     var weatherByDate: [String: DayWeatherSummary] { detailViewModel.weatherService.weatherByDate }
+    var weatherLastUpdatedText: String? { detailViewModel.weatherLastUpdatedText }
 
     @ObservationIgnored private let detailViewModel: DetailViewModel
     /// `display` の計算結果。計算中に読んだ Observation 対象の入力のいずれかが変わると破棄する。
@@ -214,12 +215,11 @@ final class UpcomingNightsGridViewModel {
         )
     }
 
-    /// 天の川のピーク時刻と観測窓の長さ（例: "23:10・3.5h"）。ウィンドウが無い夜は "—"。
+    /// 天の川のピーク時刻と観測窓の長さ（例: "23:10・3.5時間"）。ウィンドウが無い夜は "—"。
     func milkyWayPeakText(night: NightSummary) -> String {
         guard let window = night.bestViewingWindow else { return "—" }
         let peak = window.peakTime.nightTimeString(timeZone: night.timeZone)
-        let hours = L10n.number(window.duration / 3600, fractionDigits: 1)
-        return "\(peak)・\(hours)h"
+        return "\(peak)・\(DisplayFormat.hours(window.duration / 3600))"
     }
 
     /// 「狙い目」判定に渡す候補を `displayNights` から組み立てる。macOS / iOS で同じ入力を使う。
@@ -305,7 +305,7 @@ final class UpcomingNightsGridViewModel {
         if night.totalDarkHours <= 0 {
             parts.append(L10n.tr("暗い時間なし"))
             parts.append(L10n.format("月: %@", night.moonPhaseName))
-            return parts.joined(separator: "、")
+            return parts.joined(separator: L10n.tr("list.separator"))
         }
         if let idx = index { parts.append(L10n.format("星空指数%d", idx.score)) }
         if hasReliableWeatherData(for: night, weather: weather), let w = weather {
@@ -319,7 +319,7 @@ final class UpcomingNightsGridViewModel {
             parts.append(L10n.tr("天気予報対象外"))
         }
         parts.append(L10n.format("月: %@", night.moonPhaseName))
-        return parts.joined(separator: "、")
+        return parts.joined(separator: L10n.tr("list.separator"))
     }
 
     /// 天気コードからアイコン色を決める。

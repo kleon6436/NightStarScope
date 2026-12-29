@@ -62,6 +62,11 @@ final class LocationController: NSObject, LocationProviding {
                 && now.timeIntervalSince(timestamp) <= LocationFixPolicy.fallbackMaximumAge
         }
 
+        /// おおよその位置情報として採用できる程度に新しいかどうか（精度は問わない）。
+        func isFreshApproximateFix(now: Date) -> Bool {
+            hasValidAccuracy && now.timeIntervalSince(timestamp) <= LocationFixPolicy.fallbackMaximumAge
+        }
+
         /// 鮮度と精度の両方が基準を満たすかどうか。
         func isAcceptable(now: Date) -> Bool {
             hasValidAccuracy
@@ -105,7 +110,9 @@ final class LocationController: NSObject, LocationProviding {
     }
 
     var locationName: String = L10n.tr("東京") {
-        didSet { storage.name = locationName }
+        // 仮の名前（逆ジオコーディング前の表示）は保存しない。保存すると次回起動時に
+        // 利用者が付けた名前として扱われ、通信が戻っても地名に置き換わらない。
+        didSet { storage.name = Self.isProvisionalName(locationName) ? nil : locationName }
     }
     var searchState: LocationSearchState = .idle
     var isLocating = false
@@ -149,7 +156,11 @@ final class LocationController: NSObject, LocationProviding {
             switch self {
             case .denied:
                 #if os(iOS)
-                return L10n.tr("位置情報のアクセスが拒否されています。設定アプリで NightScope の位置情報を許可してください。")
+                // 設定アプリの一覧に出る名前と一致させる（表示名は NightStarScope）。
+                return L10n.format(
+                    "位置情報のアクセスが拒否されています。設定アプリで %@ の位置情報を許可してください。",
+                    AppDisplayName.current
+                )
                 #else
                 return L10n.tr("位置情報のアクセスが拒否されています。システム設定 > プライバシーとセキュリティ > 位置情報サービスで許可してください。")
                 #endif
@@ -202,9 +213,8 @@ final class LocationController: NSObject, LocationProviding {
         switch storedCoordinate {
         case .some(let coordinate):
             selectedLocation = coordinate
-            if let name = storage.name {
-                locationName = name
-            }
+            // 名前が未保存（前回は地名を解決できなかった）なら、既定の「東京」ではなく仮の名前を出す。
+            locationName = storage.name ?? L10n.tr("選択した地点")
             if let timeZoneIdentifier = storage.timeZoneIdentifier,
                TimeZone(identifier: timeZoneIdentifier) != nil,
                !ApproximateTimeZoneResolver.isProvisionalIdentifier(timeZoneIdentifier) {
@@ -625,6 +635,10 @@ final class LocationController: NSObject, LocationProviding {
         return searchState.query
     }
 
+    private static func isProvisionalName(_ name: String) -> Bool {
+        name == L10n.tr("選択した地点") || name == L10n.tr("現在地")
+    }
+
     /// macOS では .authorizedWhenInUse が使えず、許可時は常に .authorizedAlways になる。
     private static func isAuthorized(_ status: CLAuthorizationStatus) -> Bool {
         #if os(macOS)
@@ -643,6 +657,13 @@ final class LocationController: NSObject, LocationProviding {
         let now = Date()
         if let acceptable = fixes.last(where: { $0.isAcceptable(now: now) }) {
             acceptLocationFix(acceptable)
+            return
+        }
+        // 「正確な位置情報」がオフのときは数 km〜十数 km の精度でしか届かず、待っても改善しない。
+        // 星空指数には十分な粒度なので、新しい位置であれば精度の基準を外して採用する。
+        if locationManager.accuracyAuthorization == .reducedAccuracy,
+           let approximate = fixes.last(where: { $0.isFreshApproximateFix(now: now) }) {
+            acceptLocationFix(approximate)
             return
         }
         // 精度不足の位置は待機を続けつつ、タイムアウト時の代替として最新の位置を残す。

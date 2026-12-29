@@ -11,8 +11,13 @@ struct MKLocationSearchService: LocationSearchServicing {
     func search(query: String) async throws -> [MKMapItem] {
         let request = MKLocalSearch.Request()
         request.naturalLanguageQuery = query
-        let response = try await MKLocalSearch(request: request).start()
-        return response.mapItems
+        do {
+            let response = try await MKLocalSearch(request: request).start()
+            return response.mapItems
+        } catch let error as MKError where error.code == .placemarkNotFound {
+            // 該当なしは通信の失敗ではない。空の結果として返し、「見つかりません」の表示にする。
+            return []
+        }
     }
 }
 

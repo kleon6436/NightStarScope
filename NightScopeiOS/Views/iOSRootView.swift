@@ -22,7 +22,8 @@ struct iOSRootView: View {
             iOSTodayView(
                 detailViewModel: rootStore.detailViewModel,
                 observationModePreference: rootStore.observationModePreference,
-                favoriteSyncReconciler: rootStore.favoriteSyncReconciler
+                favoriteSyncReconciler: rootStore.favoriteSyncReconciler,
+                onShowLocation: { selectedTab = 2 }
             )
                 .tabItem {
                     Label("空模様", systemImage: "moon.stars")

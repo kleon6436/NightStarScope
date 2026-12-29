@@ -34,3 +34,13 @@ enum L10n {
         )
     }
 }
+
+/// 設定アプリ・ホーム画面・Dock に出るアプリ名（ターゲット名の NightScope とは別）。案内文の名前をそれと一致させるために使う。
+enum AppDisplayName {
+    static var current: String {
+        let info = Bundle.main
+        return (info.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+            ?? (info.object(forInfoDictionaryKey: "CFBundleName") as? String)
+            ?? "NightStarScope"
+    }
+}

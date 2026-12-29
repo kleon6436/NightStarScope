@@ -498,6 +498,34 @@ final class StarGazingIndexTests: XCTestCase {
         XCTAssertFalse(idx.hasLightPollutionData)
     }
 
+    func test_compute_weatherWithoutLP_scalesToSeventyPointMaximum() {
+        // 光害データなし: 星座(30) + 気象 を 70 点満点として換算する。
+        // 気象スコアは内訳の値をそのまま使い、換算式だけを独立に検証する。
+        let summary = makeIdealDarkSummary()
+        let weather = makeWeather(
+            cloud: 5, precip: 0, wind: 4, humidity: 40, dewpointSpread: 20,
+            visibility: 25000, windGusts: 8
+        )
+        let idx = computeIndex(nightSummary: summary, weather: weather)
+        XCTAssertFalse(idx.hasLightPollutionData)
+        XCTAssertEqual(idx.constellationScore, 30)
+        XCTAssertGreaterThanOrEqual(idx.weatherScore, 36)
+        let expected = min(100, Int((Double(30 + idx.weatherScore) / 70.0 * 100.0).rounded()))
+        XCTAssertEqual(idx.score, expected)
+        XCTAssertGreaterThanOrEqual(idx.score, 90, "快晴の新月なら光害データなしでも最上位に届く")
+    }
+
+    func test_compute_whiteNight_keepsLightPollutionScoreForModes() {
+        let fixture = makeWhiteNightFixture()
+        let idx = StarGazingIndex.compute(
+            nightSummary: fixture.summary,
+            weather: fixture.weather,
+            bortleClass: 3.0
+        )
+        XCTAssertEqual(idx.score, 0)
+        XCTAssertEqual(idx.lightPollutionScore, 30, "Bortle 3 は白夜でも光害スコア満点")
+    }
+
     func test_compute_partialWeatherCoverage_treatedAsNoWeather() {
         let summary = makeIdealDarkSummary()
         let partialWeather = DayWeatherSummary(

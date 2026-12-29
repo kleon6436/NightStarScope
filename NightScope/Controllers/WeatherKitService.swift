@@ -1,9 +1,12 @@
 import Foundation
+import os
 import Observation
 import CoreLocation
 import WeatherKit
 
 // WeatherKit.WeatherService と module 名を明示して Apple SDK 側を参照する。
+
+private let weatherLogger = Logger(subsystem: "com.nightscope", category: "WeatherKitService")
 
 /// WeatherKit から取得した予報を NightScope 用の状態へ変換する。
 @MainActor
@@ -34,6 +37,8 @@ final class WeatherKitService: WeatherProviding {
     var errorMessage: String?
     /// 観測地の現在気温（℃）。観測から `currentTemperatureMaxAge` を超えた値は公開しない。
     var currentTemperatureCelsius: Double?
+    /// 表示中の予報を取得した時刻。取得に失敗して前回の予報を出しているときは、その前回の取得時刻。
+    var lastUpdated: Date?
 
     // MARK: - Cache / state
 
@@ -149,6 +154,7 @@ final class WeatherKitService: WeatherProviding {
             currentByLocation[result.locationKey] = (celsius, result.currentObservedAt ?? now())
         }
         weatherByDate = result.weatherByDate
+        lastUpdated = result.weatherByDate.isEmpty ? nil : cacheTimestamps[result.locationKey]
         errorMessage = result.errorMessage
         publishCurrentTemperature(for: result.locationKey)
         // WeatherKit は lastModifiedDate を提供しないため省略
@@ -230,6 +236,7 @@ final class WeatherKitService: WeatherProviding {
         activeLocationKey = context.locationKey
         activeTimeZoneIdentifier = context.timeZone.identifier
         weatherByDate = weatherByDateByLocation[activeLocationKey ?? ""] ?? [:]
+        lastUpdated = weatherByDate.isEmpty ? nil : cacheTimestamps[context.locationKey]
         publishCurrentTemperature(for: context.locationKey)
         errorMessage = nil
         isLoading = false
@@ -295,10 +302,17 @@ final class WeatherKitService: WeatherProviding {
                 value: ForecastConfiguration.upcomingNightCount + 1,
                 to: requestTime
             ) ?? requestTime.addingTimeInterval(Double(ForecastConfiguration.upcomingNightCount + 1) * 24 * 3600)
+            // 夜の途中で取得するときは、その夜の始まりまでさかのぼって要求する。
+            // 現在時刻から要求すると過ぎた時間帯が欠け、同じ夜でも更新のたびに評価対象が縮んで指数が下がる。
+            let requestCoordinate = CLLocationCoordinate2D(latitude: context.latitude, longitude: context.longitude)
+            let requestTimeZone = context.timeZone
+            let hourlyStartDate = await Task.detached(priority: .userInitiated) {
+                Self.hourlyRequestStartDate(now: requestTime, coordinate: requestCoordinate, timeZone: requestTimeZone)
+            }.value
             // 現在の天気も同じリクエストに同梱し、API 呼び出し回数を増やさない
             let (currentWeather, hourlyForecast) = try await WeatherKit.WeatherService.shared.weather(
                 for: clLocation,
-                including: .current, .hourly(startDate: requestTime, endDate: forecastEndDate)
+                including: .current, .hourly(startDate: hourlyStartDate, endDate: forecastEndDate)
             )
 
             if Task.isCancelled {
@@ -336,10 +350,11 @@ final class WeatherKitService: WeatherProviding {
                 currentObservedAt: currentWeather.date
             )
         } catch {
-            let serviceError = WeatherServiceError.networkError(underlying: error)
+            // 原因の詳細（認証サービスの内部エラー名など）は利用者の役に立たないため、ログにだけ残す。
+            weatherLogger.error("WeatherKit fetch failed: \(error)")
             return WeatherFetchResult(
                 weatherByDate: fallbackWeatherByDate,
-                errorMessage: serviceError.localizedDescription,
+                errorMessage: L10n.tr("天気を取得できませんでした。通信状況を確認して、もう一度お試しください。"),
                 lastModifiedDate: nil,
                 locationKey: context.locationKey,
                 timeZoneIdentifier: context.timeZone.identifier
@@ -396,6 +411,25 @@ final class WeatherKitService: WeatherProviding {
             return horizon
         }
         return civil
+    }
+
+    /// 時間別予報を要求する開始時刻。進行中の夜があればその始まり、なければ現在時刻。
+    nonisolated static func hourlyRequestStartDate(
+        now: Date,
+        coordinate: CLLocationCoordinate2D,
+        timeZone: TimeZone
+    ) -> Date {
+        let calendar = ObservationTimeZone.gregorianCalendar(timeZone: timeZone)
+        let today = calendar.startOfDay(for: now)
+        // 日付が変わった後は前日の夜が続いているため、前日分から確かめる。
+        let days = [calendar.date(byAdding: .day, value: -1, to: today), today].compactMap { $0 }
+        for day in days {
+            if let interval = weatherNightInterval(date: day, coordinate: coordinate, timeZone: timeZone),
+               interval.contains(now) {
+                return interval.start
+            }
+        }
+        return now
     }
 
     /// 区間 [start, end) に正時（時計の hh:00）が含まれるか。予報は正時ごとのため、含まれなければ天気は得られない。

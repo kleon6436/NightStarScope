@@ -29,6 +29,10 @@ struct iOSStarMapView: View {
     @State private var isPresentingDisplaySettings = false
     @State private var isRequestingCameraPermission = false
     @State private var cameraNotice: CameraNotice?
+    /// ジャイロ操作を開始できなかったときの案内。ユーザーが閉じるか、開始に成功するまで出す。
+    @State private var motionNotice: CameraNotice?
+    /// 「現在」を押すたびに増やし、触覚フィードバックを鳴らす。
+    @State private var nowFeedbackTrigger = 0
     @State private var cameraPermissionRequestID = 0
     @State private var bottomControlPanelHeight: CGFloat = 0
     @State private var isPresentingDatePicker = false
@@ -59,18 +63,28 @@ struct iOSStarMapView: View {
                     topOverlaySection
                         .padding(.horizontal, Spacing.sm)
                         .padding(.top, Spacing.sm)
-                    bottomControlPanel
-                        .onGeometryChange(for: CGFloat.self) { proxy in
-                            proxy.size.height
-                        } action: { newHeight in
-                            bottomControlPanelHeight = newHeight
+                    // 選択中の天体のカードは下部パネルのすぐ上に積む。高さはまとめて測り、方位ラベルが隠れないようにする。
+                    VStack(spacing: Spacing.xs) {
+                        if let selectedObject = viewModel.selectedObject {
+                            selectionCard(for: selectedObject)
+                                .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
                         }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                        bottomControlPanel
+                    }
+                    .animation(.standard, value: viewModel.selectionTarget)
+                    .onGeometryChange(for: CGFloat.self) { proxy in
+                        proxy.size.height
+                    } action: { newHeight in
+                        bottomControlPanelHeight = newHeight
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                 }
             }
             // 星図は常に暗い背景（夜空またはカメラ映像）の上に描くため、操作パネルもダーク配色に固定する。
             .environment(\.colorScheme, .dark)
             .toolbarBackground(.hidden, for: .navigationBar)
+            // ライト外観でも、暗い星空の上に明るいタブバーが浮かないようにする。
+            .toolbarColorScheme(.dark, for: .tabBar)
         }
         .onAppear {
             // 初回は初期化、2 回目以降（タブ復帰）は不在中の地点変更などを反映して再計算する。
@@ -84,8 +98,12 @@ struct iOSStarMapView: View {
             invalidatePendingCameraPermissionRequest()
             viewModel.finalizeTransientInteractionState()
             stopMotion()
+            setIdleTimerDisabled(false)
             cameraControllerBox.controllerIfCreated?.setSessionActive(false)
         }
+        .sensoryFeedback(.impact, trigger: viewModel.isGyroMode)
+        .sensoryFeedback(.impact(weight: .light), trigger: isCameraBackgroundEnabled)
+        .sensoryFeedback(.selection, trigger: nowFeedbackTrigger)
         .onChange(of: viewModel.isGyroMode) { handleGyroChange() }
         .onChange(of: isCameraBackgroundEnabled) { syncCameraSession() }
         .onChange(of: scenePhase) { _, newPhase in
@@ -111,6 +129,8 @@ struct iOSStarMapView: View {
         }
         .sheet(isPresented: $isPresentingDisplaySettings) {
             iOSStarMapDisplaySettingsSheetView(motionController: motionController)
+                // 暗い星空の上に明るいシートが出ると暗順応を損なうため、外観モードによらずダークで出す。
+                .preferredColorScheme(.dark)
         }
     }
 
@@ -150,12 +170,31 @@ struct iOSStarMapView: View {
             onOpenDisplaySettings: openDisplaySettings,
             onToggleCameraBackground: toggleCameraBackground,
             onToggleGyroMode: toggleGyroMode,
-            onOpenSettings: openAppSettings
+            onOpenSettings: openAppSettings,
+            onDismissNotice: motionNotice == nil ? nil : { motionNotice = nil }
         )
         .dynamicTypeSize(...IOSDesignTokens.StarMap.maximumOverlayTypeSize)
     }
 
     // MARK: - 下部コントロール
+
+    /// 選択中の天体の情報カード。キャンバスの外側に置くため、星図のドラッグ・ピンチとは競合しない。
+    private func selectionCard(for object: StarMapSelectedObject) -> some View {
+        StarMapSelectionInfoView(object: object) {
+            viewModel.clearSelection()
+        }
+        .padding(.leading, Spacing.sm)
+        .padding(.trailing, Spacing.xxs)
+        .padding(.vertical, Spacing.xxs)
+        .iOSMaterialPanel(
+            isGlass: true,
+            cornerRadius: IOSDesignTokens.StarMap.panelCornerRadius,
+            style: .continuous,
+            showsBorder: false
+        )
+        .padding(.horizontal, Spacing.sm)
+        .dynamicTypeSize(...IOSDesignTokens.StarMap.maximumOverlayTypeSize)
+    }
 
     private var bottomControlPanel: some View {
         VStack(spacing: Spacing.xs) {
@@ -253,6 +292,8 @@ struct iOSStarMapView: View {
                     height: IOSDesignTokens.StarMap.datePickerPopoverHeight
                 )
                 .padding(Spacing.sm)
+                // 枠が固定のため、カレンダーがはみ出さない文字サイズで頭打ちにする。
+                .dynamicTypeSize(...IOSDesignTokens.StarMap.datePickerMaximumTypeSize)
                 .presentationCompactAdaptation(.popover)
         }
     }
@@ -260,6 +301,7 @@ struct iOSStarMapView: View {
     /// 現在時刻へ戻すカプセルボタン。見た目は 28pt、当たり判定は 44pt を確保する。
     private var nowButton: some View {
         Button {
+            nowFeedbackTrigger += 1
             viewModel.resetToNow()
         } label: {
             Text("現在")
@@ -382,6 +424,7 @@ struct iOSStarMapView: View {
         let isCameraBackgroundVisible = cameraSessionState.isCameraBackgroundVisible
 
         let displayedCameraNotice: CameraNotice? = {
+            if let motionNotice { return motionNotice }
             guard viewModel.isGyroMode else { return nil }
             if !cameraController.hasCameraHardware {
                 return .cameraUnavailable
@@ -456,6 +499,12 @@ struct iOSStarMapView: View {
     }
 
     private func toggleGyroMode() {
+        // 無効なボタンにすると理由が伝わらないため、押せるままにして案内を出す。
+        guard viewModel.isGyroMode || motionController.canEnableGyroMode else {
+            motionNotice = .motionUnavailable
+            return
+        }
+        motionNotice = nil
         withAnimation(reduceMotion ? .none : .standard) {
             viewModel.isGyroMode.toggle()
         }
@@ -490,6 +539,7 @@ struct iOSStarMapView: View {
             },
             onFailure: {
                 viewModel.isGyroMode = false
+                motionNotice = .motionUnavailable
             }
         )
     }
@@ -577,11 +627,20 @@ struct iOSStarMapView: View {
 
     private func syncMotionState() {
         let shouldRunMotion = viewModel.isGyroMode && scenePhase == .active
+        // ジャイロ操作中は端末を空へ向けたまま画面に触れないため、自動ロックで画面が消えないようにする。
+        setIdleTimerDisabled(shouldRunMotion)
         if shouldRunMotion {
             startMotion()
-        } else {
+        } else if !(isPresentingDisplaySettings && scenePhase == .active) {
+            // 表示設定シートのコンパスキャリブレーションは、ジャイロ操作がオフでも自分でモーションを動かす。
+            // シート表示中の復帰でそれを止めないよう、その場合だけ停止を見送る。
             stopMotion()
         }
+    }
+
+    private func setIdleTimerDisabled(_ isDisabled: Bool) {
+        guard UIApplication.shared.isIdleTimerDisabled != isDisabled else { return }
+        UIApplication.shared.isIdleTimerDisabled = isDisabled
     }
 
     private func handleCameraAuthorizationChange(_ status: AVAuthorizationStatus) {

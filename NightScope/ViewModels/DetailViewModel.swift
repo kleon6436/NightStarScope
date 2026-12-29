@@ -64,6 +64,12 @@ final class DetailViewModel {
     var hasLightPollutionError: Bool { appController.lightPollutionService.fetchFailed }
     private(set) var currentWeather: DayWeatherSummary?
     var isWeatherLoading: Bool { appController.weatherService.isLoading }
+    /// 表示中の天気予報を取得した時刻。古い予報を最新と見誤らないよう画面に出す。
+    var weatherLastUpdated: Date? { appController.weatherService.lastUpdated }
+    /// 「天気の更新 21:05」。時刻は端末のタイムゾーンで出す（取得したのは利用者の現在時刻のため）。
+    var weatherLastUpdatedText: String? {
+        weatherLastUpdated.map { L10n.format("天気の更新 %@", DateFormatters.nightTimeString(from: $0)) }
+    }
     private(set) var isUpcomingLoading: Bool = false
     var selectedTimeZone: TimeZone { appController.locationController.selectedTimeZone }
     private(set) var isCurrentWeatherForecastOutOfRange = false

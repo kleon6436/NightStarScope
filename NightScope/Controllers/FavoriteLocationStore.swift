@@ -32,6 +32,8 @@ protocol FavoriteLocationStoring: AnyObject, Observable, Sendable {
 final class FavoriteLocationStore: FavoriteLocationStoring, @unchecked Sendable {
     /// この端末のお気に入りを保存する UserDefaults のキー。
     static let storageKey = "favorites.locations"
+    /// 読み込めなかった保存データの退避先。空の一覧で上書きされる前の内容を残す。
+    static let unreadableBackupKey = "favorites.locations.unreadableBackup"
     private let userDefaults: UserDefaults
     private(set) var locations: [FavoriteLocation]
 
@@ -64,6 +66,8 @@ final class FavoriteLocationStore: FavoriteLocationStoring, @unchecked Sendable 
             return try FavoriteLocationCodec.decode(data)
         } catch {
             logger.error("Failed to decode favorites: \(error)")
+            // 空の一覧として続けると、次の保存で元のデータが失われる。復旧できるよう退避しておく。
+            userDefaults.set(data, forKey: unreadableBackupKey)
             return []
         }
     }

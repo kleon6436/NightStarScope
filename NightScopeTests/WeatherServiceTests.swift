@@ -309,6 +309,37 @@ final class WeatherServiceTests: XCTestCase {
     }
 
     /// 指定日の前日 12:00 から 72 時間分の正時予報を束ねる。
+    // MARK: - 時間別予報の要求開始時刻
+
+    /// 夜の途中（日付をまたいだ後を含む）では、その夜の始まり（東京の夏至なら 19〜20 時台の市民薄明終了）から要求する。
+    func test_hourlyRequestStartDate_duringNight_returnsStartOfThatNight() throws {
+        let calendar = ObservationTimeZone.gregorianCalendar(timeZone: tokyoTimeZone)
+        let eveningLowerBound = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 6, day: 21, hour: 19)))
+        let eveningUpperBound = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 6, day: 21, hour: 20, minute: 30)))
+        let beforeMidnight = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 6, day: 21, hour: 23)))
+        let afterMidnight = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 6, day: 22, hour: 2)))
+
+        for now in [beforeMidnight, afterMidnight] {
+            let start = WeatherKitService.hourlyRequestStartDate(
+                now: now, coordinate: tokyoLocation, timeZone: tokyoTimeZone
+            )
+            XCTAssertGreaterThan(start, eveningLowerBound)
+            XCTAssertLessThan(start, eveningUpperBound)
+        }
+    }
+
+    /// 昼間は進行中の夜がないため、現在時刻から要求する。
+    func test_hourlyRequestStartDate_duringDay_returnsNow() throws {
+        let calendar = ObservationTimeZone.gregorianCalendar(timeZone: tokyoTimeZone)
+        let noon = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 6, day: 21, hour: 13)))
+
+        let start = WeatherKitService.hourlyRequestStartDate(
+            now: noon, coordinate: tokyoLocation, timeZone: tokyoTimeZone
+        )
+
+        XCTAssertEqual(start, noon)
+    }
+
     private func nightlySummaries(
         around day: (year: Int, month: Int, day: Int),
         coordinate: CLLocationCoordinate2D,

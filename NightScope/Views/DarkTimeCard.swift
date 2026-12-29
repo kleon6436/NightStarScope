@@ -31,7 +31,7 @@ struct DarkTimeCard: View {
                         .lineLimit(style.textLineLimit(for: dynamicTypeSize))
                         .minimumScaleFactor(0.75)
                 } else {
-                    Text(L10n.format("%.1f時間", summary.totalDarkHours))
+                    Text(DisplayFormat.hours(summary.totalDarkHours))
                         .font(.title3.weight(.semibold).monospacedDigit())
                         .lineLimit(style.textLineLimit(for: dynamicTypeSize))
                     Text(viewModel.displayText)
@@ -124,7 +124,7 @@ private struct DarkTimeArc: View {
                        style: StrokeStyle(lineWidth: lineW, lineCap: .round))
 
             ctx.draw(
-                Text(String(format: "%.1fh", darkHours))
+                Text(DisplayFormat.hours(darkHours))
                     .font(.caption2.weight(.semibold).monospacedDigit())
                     .foregroundStyle(.secondary),
                 at: CGPoint(x: cx, y: cy - r * 0.35)

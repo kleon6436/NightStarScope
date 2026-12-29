@@ -211,9 +211,11 @@ final class ComparisonController {
             dates: dates,
             cellsByID: cellsByID,
             weatherFailedLocationIDs: weatherFailedLocationIDs,
-            columnTimeZone: columnTimeZone
+            columnTimeZone: columnTimeZone,
+            referenceDate: referenceDate
         )
     }
+
     /// 1 地点分の取得結果。
     private struct LocationInputs: Sendable {
         let timeZone: TimeZone

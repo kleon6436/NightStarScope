@@ -637,36 +637,66 @@ final class AppController {
         let context = selectedLocationContext
         let timeZone = context.timeZone
         let request = prepareLocationRefreshRequest(context: context, timeZone: timeZone)
-        let refreshResults = await locationRefreshFetcher.fetch(for: request, timeZone: timeZone)
+        // 天気は通信待ちになりうるため、計算と光害（端末内で完結）を先に表示へ出す。
+        async let weatherTask = locationRefreshFetcher.fetchWeather(for: request, timeZone: timeZone)
+        let local = await locationRefreshFetcher.fetchLocal(for: request, timeZone: timeZone)
+        guard !Task.isCancelled else { return }
+        let localDisposition = locationRefreshDisposition(for: request)
+        guard localDisposition != .discard else {
+            // 取り消されずに観測地だけ変わっていた場合は、新しい場所変更タスクが来ない。
+            // 読み込み中の表示を残さないよう、今の観測地で取り直す。
+            scheduleLocationChangeHandling()
+            return
+        }
+        applyLocalLocationRefresh(local, disposition: localDisposition)
+
+        let weatherResult = await weatherTask
         guard !Task.isCancelled else { return }
         let disposition = locationRefreshDisposition(for: request)
         guard disposition != .discard else {
-            // 取り消されずに観測地だけ変わっていた場合は、新しい場所変更タスクが来ない。
-            // 読み込み中の表示を残さないよう、今の観測地で取り直す。
             scheduleLocationChangeHandling()
             return
         }
 
         applyLocationRefresh(
             LocationRefreshPayload(
-                nightSummary: refreshResults.nightSummary,
-                upcomingNights: refreshResults.upcomingNights,
-                weatherResult: refreshResults.weatherResult,
-                lightPollutionResult: refreshResults.lightPollutionResult,
+                nightSummary: local.nightSummary,
+                upcomingNights: local.upcomingNights,
+                weatherResult: weatherResult,
+                lightPollutionResult: local.lightPollutionResult,
                 starGazingIndex: makeStarGazingIndex(
-                    nightSummary: refreshResults.nightSummary,
-                    weatherByDate: refreshResults.weatherResult.weatherByDate,
-                    bortleClass: refreshResults.lightPollutionResult.bortleClass
+                    nightSummary: local.nightSummary,
+                    weatherByDate: weatherResult.weatherByDate,
+                    bortleClass: local.lightPollutionResult.bortleClass
                 ),
                 upcomingIndexes: makeUpcomingIndexes(
-                    upcomingNights: refreshResults.upcomingNights,
-                    weatherByDate: refreshResults.weatherResult.weatherByDate,
-                    bortleClass: refreshResults.lightPollutionResult.bortleClass,
+                    upcomingNights: local.upcomingNights,
+                    weatherByDate: weatherResult.weatherByDate,
+                    bortleClass: local.lightPollutionResult.bortleClass,
                     timeZone: timeZone
                 )
             ),
             disposition: disposition
         )
+    }
+
+    /// 天気の到着前に、計算済みの当夜・予報と光害を表示へ出す。
+    /// 星空指数は天気が揃ってから作るため、読み込み中フラグは下ろさない（指数の欄だけ計算中の表示が続く）。
+    private func applyLocalLocationRefresh(
+        _ local: LocalLocationRefreshResults,
+        disposition: LocationRefreshDisposition
+    ) {
+        performObservationStateBatchUpdate {
+            lightPollutionService.applyFetchResult(local.lightPollutionResult)
+            // 光害の反映や直前の初期化で予約されたデバウンス後の再計算を見送らせる。
+            // ここで再計算すると、天気抜きの指数が天気の到着まで一時的に表示されてしまう。
+            indexedExternalDataGeneration = externalDataGeneration
+            upcomingNights = local.upcomingNights
+            // 取得中に選択日が変わっていた場合、当夜分は選択日の再計算に任せる。
+            if disposition == .applyAll {
+                nightSummary = local.nightSummary
+            }
+        }
     }
 
     private func prepareLocationRefreshRequest(

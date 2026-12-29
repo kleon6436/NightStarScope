@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 18:00〜翌 06:00 を 1 本の帯にして、薄明・暗夜・天の川・雲の重なりを一目で見せる。
+/// その夜の日没〜日の出を 1 本の帯にして、薄明・暗夜・天の川・雲の重なりを一目で見せる。
 struct NightTimelineView: View {
     /// 敷かれている面に合わせて配色を切り替える。
     enum Style {
@@ -17,7 +17,7 @@ struct NightTimelineView: View {
     @ScaledMetric(relativeTo: .caption2) private var tickSlotWidth: CGFloat = Metrics.tickSlotWidth
     @ScaledMetric(relativeTo: .caption2) private var tickRowHeight: CGFloat = Metrics.tickRowHeight
 
-    /// アクセシビリティ文字サイズでは 5 つの目盛りが重なるため、両端だけを示す。
+    /// アクセシビリティ文字サイズでは目盛りが重なるため、両端だけを示す。
     private var isAccessibilitySize: Bool { dynamicTypeSize.isAccessibilitySize }
 
     var body: some View {
@@ -45,13 +45,9 @@ struct NightTimelineView: View {
     /// 両端の目盛りだけを左右に配置する（アクセシビリティ文字サイズ用）。
     private var edgeTickLabels: some View {
         HStack {
-            if let first = model.tickLabels.first {
-                Text(first.text)
-            }
+            Text(verbatim: model.axisStartText)
             Spacer(minLength: Spacing.xs)
-            if model.tickLabels.count > 1, let last = model.tickLabels.last {
-                Text(last.text)
-            }
+            Text(verbatim: model.axisEndText)
         }
         .font(.caption2.monospacedDigit())
         .foregroundStyle(secondaryColor)
@@ -90,6 +86,7 @@ struct NightTimelineView: View {
             context.clip(to: shape)
             drawTwilight(in: &context, size: size)
             drawDarkSegment(in: &context, size: size)
+            drawTickMarks(in: context, size: size)
             drawMilkyWayBand(in: &context, size: size)
             drawCloudStrip(in: &context, size: size)
         }
@@ -98,6 +95,18 @@ struct NightTimelineView: View {
             RoundedRectangle(cornerRadius: Layout.innerCornerRadius, style: .continuous)
                 .strokeBorder(borderColor, lineWidth: Metrics.hairline)
         }
+    }
+
+    /// 目盛りの時刻が帯のどこを指すかを細い縦線で示す。
+    /// 軸の両端は日没・日の出に合わせて動くため、線が無いと最初のラベルが左端の時刻に見える。
+    private func drawTickMarks(in context: GraphicsContext, size: CGSize) {
+        var marks = Path()
+        for tick in model.tickLabels where tick.fraction > 0 && tick.fraction < 1 {
+            let x = tick.fraction * size.width
+            marks.move(to: CGPoint(x: x, y: 0))
+            marks.addLine(to: CGPoint(x: x, y: size.height))
+        }
+        context.stroke(marks, with: .color(borderColor), lineWidth: Metrics.hairline)
     }
 
     private func drawTwilight(in context: inout GraphicsContext, size: CGSize) {
@@ -165,28 +174,19 @@ struct NightTimelineView: View {
         context.fill(Path(rect), with: .color(Metrics.milkyWayColor))
     }
 
-    /// 時間別サンプルを隣接する矩形に割り付け、雲量を濃さで表す。
+    /// 時間別サンプルをその時刻の前後の矩形に割り付け、雲量を濃さで表す。予報の無い時間帯は塗らない。
     private func drawCloudStrip(in context: inout GraphicsContext, size: CGSize) {
-        let samples = model.cloudSamples
-        guard !samples.isEmpty else { return }
-        for index in samples.indices {
-            let sample = samples[index]
-            let start = index == samples.startIndex
-                ? 0
-                : (samples[index - 1].fraction + sample.fraction) / 2
-            let end = index == samples.index(before: samples.endIndex)
-                ? 1
-                : (sample.fraction + samples[index + 1].fraction) / 2
+        for segment in model.cloudSegments {
             let rect = CGRect(
-                x: start * size.width,
+                x: segment.start * size.width,
                 y: size.height - Metrics.bandHeight,
-                width: max((end - start) * size.width, 0),
+                width: max((segment.end - segment.start) * size.width, 0),
                 height: Metrics.bandHeight
             )
-            let color: Color = sample.precipitationMM > 0 ? .blue : cloudColor
+            let color: Color = segment.precipitationMM > 0 ? Metrics.precipitationColor : cloudColor
             context.fill(
                 Path(rect),
-                with: .color(color.opacity(min(max(sample.cloudCoverPercent / 100, 0), 1)))
+                with: .color(color.opacity(min(max(segment.cloudCoverPercent / 100, 0), 1)))
             )
         }
     }
@@ -198,37 +198,87 @@ struct NightTimelineView: View {
         if isAccessibilitySize {
             // 大きな文字では 1 行に収まらないので縦に並べ、折り返しも許す。
             VStack(alignment: .leading, spacing: Spacing.xxs) {
-                ForEach(Array(legendTexts.enumerated()), id: \.offset) { _, text in
-                    Text(text)
+                ForEach(legendItems) { item in
+                    legendLabel(item)
                 }
             }
             .font(.caption)
             .foregroundStyle(secondaryColor)
         } else {
-            HStack(spacing: Spacing.xs) {
-                ForEach(Array(legendTexts.enumerated()), id: \.offset) { _, text in
-                    Text(text)
+            // 1 行に収まらない幅では、縮めすぎて読めなくなる前に 2 行へ分ける。
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: Spacing.xs) {
+                    ForEach(legendItems) { item in
+                        legendLabel(item)
+                    }
+                }
+                VStack(alignment: .leading, spacing: Spacing.xxs) {
+                    ForEach(legendItems) { item in
+                        legendLabel(item)
+                    }
                 }
             }
             .font(.caption)
             .foregroundStyle(secondaryColor)
             .lineLimit(1)
-            .minimumScaleFactor(0.75)
         }
     }
 
-    private var legendTexts: [String] {
-        var texts: [String] = []
+    /// 帯のどの色が何を表すかを示すため、文言の前に帯と同じ色の見本を付ける。
+    private func legendLabel(_ item: LegendItem) -> some View {
+        HStack(spacing: Spacing.xxs) {
+            legendSwatch(item.kind)
+                .frame(width: Metrics.swatchWidth, height: Metrics.swatchHeight)
+            Text(item.text)
+        }
+    }
+
+    @ViewBuilder
+    private func legendSwatch(_ kind: LegendItem.Kind) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Metrics.swatchCornerRadius, style: .continuous)
+        switch kind {
+        case .dark:
+            shape.fill(Metrics.darkFill)
+                .overlay { shape.strokeBorder(swatchBorderColor, lineWidth: Metrics.hairline) }
+        case .milkyWay:
+            shape.fill(Metrics.milkyWayColor)
+                .overlay { shape.strokeBorder(swatchBorderColor, lineWidth: Metrics.hairline) }
+        case .cloud:
+            shape.fill(cloudColor.opacity(Metrics.cloudSwatchOpacity))
+        case .twilight:
+            // 帯と同じ斜線にして、凡例と帯の対応を見た目でたどれるようにする。
+            Canvas { context, size in
+                let rect = CGRect(origin: .zero, size: size)
+                context.fill(Path(rect), with: .color(twilightFill))
+                drawHatching(in: context, rect: rect)
+            }
+            .clipShape(shape)
+            .overlay { shape.strokeBorder(swatchBorderColor, lineWidth: Metrics.hairline) }
+        }
+    }
+
+    private struct LegendItem: Identifiable {
+        enum Kind { case dark, milkyWay, cloud, twilight }
+        let kind: Kind
+        let text: String
+        var id: Kind { kind }
+    }
+
+    private var legendItems: [LegendItem] {
+        var items: [LegendItem] = []
         if let range = model.darkRangeText {
-            texts.append(L10n.format("暗夜 %@（%@）", range, model.darkHoursText))
+            items.append(LegendItem(kind: .dark, text: L10n.format("暗夜 %@（%@）", range, model.darkHoursText)))
         }
         if let milkyWay = model.milkyWayRangeText {
-            texts.append(L10n.format("天の川 %@", milkyWay))
+            items.append(LegendItem(kind: .milkyWay, text: L10n.format("天の川 %@", milkyWay)))
         }
         if let average = Self.averageCloudPercent(samples: model.cloudSamples) {
-            texts.append(L10n.format("雲 %@", L10n.percent(average)))
+            items.append(LegendItem(kind: .cloud, text: L10n.format("雲 %@", L10n.percent(average))))
         }
-        return texts
+        if !model.twilightSegments.isEmpty {
+            items.append(LegendItem(kind: .twilight, text: L10n.tr("薄明")))
+        }
+        return items
     }
 
     /// 時間別サンプルの平均雲量。サンプルが無ければ nil。
@@ -253,6 +303,14 @@ struct NightTimelineView: View {
         switch style {
         case .onSky:     return .white.opacity(0.22)
         case .onSurface: return .primary.opacity(0.12)
+        }
+    }
+
+    /// 濃紺・藍の見本が空のグラデーションやカード面に溶け込まないよう、細い縁を付ける。
+    private var swatchBorderColor: Color {
+        switch style {
+        case .onSky:     return .white.opacity(0.6)
+        case .onSurface: return .primary.opacity(0.3)
         }
     }
 
@@ -286,7 +344,15 @@ struct NightTimelineView: View {
         if let milkyWay = model.milkyWayRangeText {
             parts.append(L10n.format("天の川 %@", milkyWay))
         }
-        return L10n.tr("夜のタイムライン") + "。" + parts.joined(separator: "。")
+        let samples = model.cloudSamples
+        if let average = Self.averageCloudPercent(samples: samples) {
+            parts.append(L10n.format("雲 %@", L10n.percent(average)))
+        }
+        if samples.contains(where: { $0.precipitationMM > 0 }) {
+            parts.append(L10n.tr("降水の見込みあり"))
+        }
+        let separator = L10n.tr("reason.separator")
+        return L10n.tr("夜のタイムライン") + separator + parts.joined(separator: separator)
     }
 
     private enum Metrics {
@@ -294,6 +360,11 @@ struct NightTimelineView: View {
         static let tickRowHeight: CGFloat = 14
         static let tickSlotWidth: CGFloat = 44
         static let rowSpacing: CGFloat = 6
+        static let swatchWidth: CGFloat = 12
+        static let swatchHeight: CGFloat = 8
+        static let swatchCornerRadius: CGFloat = 2
+        static let cloudSwatchOpacity: Double = 0.7
+        static let precipitationColor = Color.blue
         static let bandHeight: CGFloat = 6
         static let hairline: CGFloat = 1
         static let hatchingSpacing: CGFloat = 8

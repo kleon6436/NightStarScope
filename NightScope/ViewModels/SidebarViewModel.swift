@@ -58,8 +58,10 @@ final class SidebarViewModel {
     var favorites: [FavoriteLocation] { favoriteStore.loadAll() }
     /// お気に入り地点ごとの今夜の星空指数。未取得の地点はキーを持たない。
     /// FavoriteTonightScoreProvider（@Observable）へ転送し、読み出し時に Observation が追跡する。
+    /// 点数は選択中の観測モードで補正し、メイン画面の指数と同じ基準にそろえる。
     var favoriteTonightScores: [UUID: FavoriteTonightScore] {
-        tonightScoreProvider?.scoresByFavoriteID ?? [:]
+        let mode = observationModeProvider()
+        return (tonightScoreProvider?.scoresByFavoriteID ?? [:]).mapValues { $0.adjusted(for: mode) }
     }
     var isRefreshingFavoriteScores: Bool {
         tonightScoreProvider?.isRefreshing ?? false
@@ -69,6 +71,7 @@ final class SidebarViewModel {
     @ObservationIgnored let lightPollutionService: any LightPollutionProviding
     /// 未注入（テスト等）の場合は指数表示を行わない。
     @ObservationIgnored let tonightScoreProvider: FavoriteTonightScoreProvider?
+    @ObservationIgnored private let observationModeProvider: () -> ObservationMode
     @ObservationIgnored private let favoriteStore: any FavoriteLocationStoring
     @ObservationIgnored private var pendingLocationUpdateBehavior: PendingLocationUpdateBehavior?
     @ObservationIgnored private var lightPollutionRetryTask: Task<Void, Never>?
@@ -107,8 +110,10 @@ final class SidebarViewModel {
         locationController: some LocationProviding,
         lightPollutionService: some LightPollutionProviding,
         favoriteStore: some FavoriteLocationStoring = FavoriteLocationStore(),
-        tonightScoreProvider: FavoriteTonightScoreProvider? = nil
+        tonightScoreProvider: FavoriteTonightScoreProvider? = nil,
+        observationModeProvider: @escaping () -> ObservationMode = { .general }
     ) {
+        self.observationModeProvider = observationModeProvider
         self.locationController = locationController
         self.lightPollutionService = lightPollutionService
         self.favoriteStore = favoriteStore
@@ -160,7 +165,14 @@ final class SidebarViewModel {
             for: searchTextBehavior,
             selectedLocationName: locationName
         )
+        // 同じ座標の候補を選ぶと selectedLocation が変わらず、applyPendingLocationUpdateBehavior() が呼ばれない。
+        // 保留を残すと、後で別の経路（ダッシュボードなど）から観測地が変わったときに古い地名が検索欄へ戻る。
+        // 検索欄の表示は上で反映済みなので、座標が変わらない場合は保留をここで消す。
+        let isSameCoordinate = item.location.coordinate.isSameCoordinate(as: locationController.selectedLocation)
         locationController.select(item)
+        if isSameCoordinate {
+            pendingLocationUpdateBehavior = nil
+        }
     }
 
     func clearSearch() {
@@ -330,37 +342,6 @@ final class SidebarViewModel {
             timeZoneIdentifier: favorite.timeZoneIdentifier
         )
         locationController.currentLocationCenterTrigger += 1
-    }
-
-    // MARK: - Sidebar Layout
-
-    /// 検索結果・お気に入りの表示状態に応じたサイドバー内の追加リスト数
-    var extraListCount: Int {
-        let hasResults: Bool = {
-            if case .results = searchPresentation { return true }
-            return false
-        }()
-        return (hasResults ? 1 : 0) + (favorites.isEmpty ? 0 : 1)
-    }
-
-    var dynamicMapMinHeight: CGFloat {
-        switch extraListCount {
-        case 2: return 120
-        case 1: return 150
-        default: return Layout.mapMinHeight
-        }
-    }
-
-    var dynamicMapMaxHeight: CGFloat {
-        return .infinity
-    }
-
-    var calendarCellHeight: CGFloat {
-        switch extraListCount {
-        case 2: return 18
-        case 1: return 20
-        default: return 24
-        }
     }
 }
 

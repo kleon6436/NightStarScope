@@ -54,3 +54,36 @@ struct CardHeader: View {
     }
 }
 
+
+// MARK: - Inline Banner Surface
+
+/// コンテンツ内に差し込む帯（通知・エラー・検索欄など）の共通サーフェス。
+/// カードと同じ不透明な面に細い枠を足し、「コントラストを上げる」が有効なら枠を濃くする。
+private struct InlineBannerSurfaceModifier: ViewModifier {
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
+    private static let borderWidth: CGFloat = 1
+    private static let increasedContrastBorderOpacity: Double = 0.6
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Layout.smallCornerRadius, style: .continuous)
+        content
+            .opaqueCardBackground(in: shape)
+            .overlay {
+                shape.strokeBorder(borderStyle, lineWidth: Self.borderWidth)
+            }
+    }
+
+    private var borderStyle: AnyShapeStyle {
+        colorSchemeContrast == .increased
+            ? AnyShapeStyle(Color.primary.opacity(Self.increasedContrastBorderOpacity))
+            : AnyShapeStyle(.separator)
+    }
+}
+
+extension View {
+    /// 通知・エラー・検索欄など、コンテンツ内の帯に使う共通サーフェス。
+    func inlineBannerSurface() -> some View {
+        modifier(InlineBannerSurfaceModifier())
+    }
+}

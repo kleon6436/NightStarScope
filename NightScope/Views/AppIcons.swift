@@ -13,6 +13,9 @@ enum AppIcons {
         static let moonStars    = "moon.stars"
         static let moonZzz      = "moon.zzz"
         static let sparkles     = "sparkles"
+        static let planet       = "circle.circle.fill"
+        static let moonFill     = "moon.fill"
+        static let meteorRadiant = "sparkle"
         // 月相（8段階）
         static let moonPhaseNew             = "moonphase.new.moon"
         static let moonPhaseWaxingCrescent  = "moonphase.waxing.crescent"
@@ -22,6 +25,8 @@ enum AppIcons {
         static let moonPhaseWaningGibbous   = "moonphase.waning.gibbous"
         static let moonPhaseLastQuarter     = "moonphase.last.quarter"
         static let moonPhaseWaningCrescent  = "moonphase.waning.crescent"
+        /// 南半球向けに左右を反転した月相シンボルの接尾辞（例: moonphase.waxing.crescent.inverse）。
+        static let moonPhaseSouthernSuffix  = ".inverse"
         // 月齢カレンダー
         static let darkNight        = "star.fill"
         static let moonAge          = "moon"
@@ -43,6 +48,7 @@ enum AppIcons {
         static let cloudSleetFill     = "cloud.sleet.fill"
         static let cloudBoltFill      = "cloud.bolt.fill"
         static let cloudBoltRainFill  = "cloud.bolt.rain.fill"
+        static let drop               = "drop.fill"
     }
     enum Status {
         static let warning       = "exclamationmark.triangle"

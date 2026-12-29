@@ -92,6 +92,14 @@ final class StarMapViewModel {
     private(set) var milkyWayBandPoints: [MilkyWayBandPoint] = []
     private(set) var observationConditionTimeline: [StarMapObservationConditionSample] = []
 
+    // MARK: - Selection
+
+    /// 選択中の天体。位置は `selectedObject` が表示時刻のスナップショットから毎回求める。
+    private(set) var selectionTarget: StarMapSelectionTarget?
+
+    /// 表示時刻が現在時刻に追従しているか。追従中は `advanceToCurrentTimeIfFollowing` が時刻を進める。
+    private(set) var isFollowingCurrentTime = false
+
     // MARK: - Observation datetime (independent of AppController.selectedDate)
 
     var displayDate: Date = Date() {
@@ -128,7 +136,7 @@ final class StarMapViewModel {
     /// 星空マップ描画領域の最新サイズ
     private(set) var canvasSize: CGSize = .zero
 
-    /// 星空マップシートが表示中か（サイドバーの視野オーバーレイ連動用）
+    /// 星空マップ（macOS は専用ウインドウ）が表示中か（サイドバーの視野オーバーレイ連動用）
     var isStarMapOpen: Bool = false
 
     /// 現在の視野方向（サイドバーマップオーバーレイ用）
@@ -245,6 +253,7 @@ final class StarMapViewModel {
         let candidates: [ConstellationLabelCandidate]
         let canvasSize: CGSize
         let reservedBottomInset: Double
+        let fontSize: Double
     }
 
     private struct TimelineCacheKey: Equatable {
@@ -451,6 +460,7 @@ final class StarMapViewModel {
         showsPlanets = settings.showsPlanets
         showsMeteorShowers = settings.showsMeteorShowers
         showsMilkyWay = settings.showsMilkyWay
+        clearSelectionIfHidden()
 
         if densityChanged {
             update()
@@ -465,6 +475,7 @@ final class StarMapViewModel {
         ) { [weak self] profile, state in
             self?.terrainProfile = profile
             self?.terrainFetchState = state
+            self?.clearSelectionIfHidden()
         }
     }
 
@@ -482,6 +493,122 @@ final class StarMapViewModel {
         planetPositions = snapshot.planetPositions
         meteorShowerRadiants = snapshot.meteorShowerRadiants
         milkyWayBandPoints = snapshot.milkyWayBandPoints
+        clearSelectionIfHidden()
+    }
+
+    // MARK: - Selection
+
+    /// 選択中の天体の表示データ。選択が無いか、対象が表示中のスナップショットに無ければ nil。
+    var selectedObject: StarMapSelectedObject? {
+        selectionTarget.flatMap(object(for:))
+    }
+
+    /// 天体を選択する。表示中のスナップショットに無い対象は選択しない。
+    func select(_ target: StarMapSelectionTarget) {
+        guard object(for: target) != nil else { return }
+        if selectionTarget != target {
+            selectionTarget = target
+        }
+    }
+
+    func clearSelection() {
+        if selectionTarget != nil {
+            selectionTarget = nil
+        }
+    }
+
+    /// 指定した天体の表示データを、表示中のスナップショットから組み立てる。
+    func object(for target: StarMapSelectionTarget) -> StarMapSelectedObject? {
+        switch target {
+        case .star(let catalogIndex):
+            guard StarCatalog.stars.indices.contains(catalogIndex),
+                  let position = starField.starPosition(catalogIndex: catalogIndex) else { return nil }
+            let star = position.star
+            return StarMapSelectedObject(
+                target: target,
+                kind: .star,
+                name: star.name.isEmpty ? L10n.format("%.1f 等星", star.magnitude) : star.localizedName,
+                magnitude: star.magnitude,
+                altitude: position.altitude,
+                azimuth: position.azimuth,
+                detail: nil
+            )
+        case .planet(let name):
+            guard showsPlanets, let planet = planetPositions.first(where: { $0.name == name }) else { return nil }
+            return StarMapSelectedObject(
+                target: target,
+                kind: .planet,
+                name: planet.localizedName,
+                magnitude: planet.magnitude,
+                altitude: planet.altitude,
+                azimuth: planet.azimuth,
+                detail: nil
+            )
+        case .moon:
+            // スナップショット適用前（星が 1 つも無い状態）は月の位置も初期値のままなので対象にしない。
+            guard !starField.isEmpty else { return nil }
+            return StarMapSelectedObject(
+                target: target,
+                kind: .moon,
+                name: L10n.tr("月"),
+                magnitude: nil,
+                altitude: moonAltitude,
+                azimuth: moonAzimuth,
+                detail: MoonPhase.name(phase: moonPhase) + L10n.tr("list.separator")
+                    + L10n.format("輝面比 %@", L10n.percent(MoonPhase.illumination(phase: moonPhase) * 100))
+            )
+        case .meteorShowerRadiant(let showerID):
+            guard showsMeteorShowers,
+                  let radiant = meteorShowerRadiants.first(where: { $0.shower.id == showerID }) else { return nil }
+            return StarMapSelectedObject(
+                target: target,
+                kind: .meteorShowerRadiant,
+                name: radiant.shower.localizedName,
+                magnitude: nil,
+                altitude: radiant.altitude,
+                azimuth: radiant.azimuth,
+                detail: L10n.format("最大 約%lld/h", radiant.shower.zhr)
+            )
+        case .galacticCenter:
+            guard !starField.isEmpty else { return nil }
+            return StarMapSelectedObject(
+                target: target,
+                kind: .galacticCenter,
+                name: L10n.tr("starmap.kind.galacticCenter"),
+                magnitude: nil,
+                altitude: galacticCenterAltitude,
+                azimuth: galacticCenterAzimuth,
+                detail: nil
+            )
+        }
+    }
+
+    /// 星図上で選択できる天体（恒星以外）。地平線や地形に隠れているものは含めない。
+    var selectableNonStellarObjects: [StarMapSelectedObject] {
+        var targets: [StarMapSelectionTarget] = [.moon]
+        targets += planetPositions.map { .planet(name: $0.name) }
+        targets += meteorShowerRadiants.map { .meteorShowerRadiant(showerID: $0.shower.id) }
+        targets.append(.galacticCenter)
+        return targets.compactMap(object(for:)).filter(isAboveObstruction)
+    }
+
+    /// 地平線（0°）と地形の遮蔽仰角より上にあるか。
+    func isAboveObstruction(_ object: StarMapSelectedObject) -> Bool {
+        Self.isAboveObstruction(altitude: object.altitude, azimuth: object.azimuth, terrain: terrainProfile)
+    }
+
+    /// 地形シルエットの描画と同じく、負の遮蔽仰角は地平線 (0°) として扱う。
+    nonisolated static func isAboveObstruction(altitude: Double, azimuth: Double, terrain: TerrainProfile?) -> Bool {
+        altitude > max(0, terrain?.horizonAngle(forAzimuth: azimuth) ?? 0)
+    }
+
+    /// 選択中の天体が沈んだ・隠れた・表示設定で消えたときに選択を外す。
+    private func clearSelectionIfHidden() {
+        guard selectionTarget != nil else { return }
+        guard let object = selectedObject, isAboveObstruction(object) else {
+            selectionTarget = nil
+            return
+        }
     }
 
     // MARK: - Meteor Showers
@@ -542,6 +669,22 @@ final class StarMapViewModel {
         )
         appController.selectObservationDate(currentObservationDate, timeZone: context.timeZone)
         syncDisplayDate(referenceDate: referenceDate)
+        isFollowingCurrentTime = isDisplaying(referenceDate)
+    }
+
+    /// 現在時刻に追従中なら表示時刻を進める。星図の表示中に定期的に呼ぶ。
+    /// 夜が明けるなどして現在時刻を表示できなくなったら追従をやめる。
+    func advanceToCurrentTimeIfFollowing(referenceDate: Date = Date()) {
+        guard isFollowingCurrentTime, !isTimeSliderScrubbing else { return }
+        syncDisplayDate(referenceDate: referenceDate)
+        if !isDisplaying(referenceDate) {
+            isFollowingCurrentTime = false
+        }
+    }
+
+    /// 表示時刻が `date` と同じ分を指しているか（表示時刻は分単位に丸められる）。
+    private func isDisplaying(_ date: Date) -> Bool {
+        abs(displayDate.timeIntervalSince(date)) < 60
     }
 
     /// 現在時刻が属する観測日（夜の始まる日）を返す。定義は `StarMapDateLogic.currentObservationDate` に一本化している。
@@ -565,6 +708,7 @@ final class StarMapViewModel {
             return
         }
         appController.selectObservationDate(normalizedDate, timeZone: timeZone)
+        isFollowingCurrentTime = false
         syncDisplayDate(referenceDate: displayDate)
     }
 
@@ -582,6 +726,8 @@ final class StarMapViewModel {
         if !syncWithSelectedDate(referenceDate: referenceDate) {
             update()
         }
+        // 開いた時点の表示が現在時刻そのものなら、そのまま時刻の進みに追従する。
+        isFollowingCurrentTime = isDisplaying(referenceDate)
     }
 
     /// 星空マップが表示されるたびに呼ぶ。初回は初期化し、2 回目以降は
@@ -657,6 +803,7 @@ final class StarMapViewModel {
         let clampedMinutes = max(0, min(timeSliderMaximumMinutes, minutes.rounded()))
         guard abs(timeSliderMinutes - clampedMinutes) > 0.5 else { return }
         timeSliderMinutes = clampedMinutes
+        isFollowingCurrentTime = false
 
         guard let updatedDate = makeDisplayDate(forTimeSliderMinutes: clampedMinutes) else {
             return
@@ -761,6 +908,7 @@ final class StarMapViewModel {
         ) else {
             return
         }
+        isFollowingCurrentTime = false
         syncDisplayDate(referenceDate: displayDate)
     }
 
@@ -887,12 +1035,14 @@ final class StarMapViewModel {
         candidates: [ConstellationLabelCandidate],
         canvasSize: CGSize,
         reservedBottomInset: Double,
+        fontSize: Double = Double(StarMapLayout.labelFontSize),
         isViewMoving: Bool = false
     ) -> [ConstellationLabelPlacement] {
         let key = LabelPlacementCacheKey(
             candidates: candidates,
             canvasSize: canvasSize,
-            reservedBottomInset: reservedBottomInset
+            reservedBottomInset: reservedBottomInset,
+            fontSize: fontSize
         )
         let previousCandidates = lastLabelCandidates
         lastLabelCandidates = candidates
@@ -913,7 +1063,8 @@ final class StarMapViewModel {
         let placements = ConstellationLabelLayoutEngine.optimizedPlacements(
             candidates: candidates,
             canvasSize: canvasSize,
-            reservedBottomInset: reservedBottomInset
+            reservedBottomInset: reservedBottomInset,
+            fontSize: fontSize
         )
         cachedLabelPlacements = (key: key, value: placements)
         lastLabelLayoutTime = now
@@ -943,6 +1094,7 @@ final class StarMapViewModel {
     ) -> [ConstellationLabelPlacement]? {
         guard cachedKey.canvasSize == key.canvasSize,
               cachedKey.reservedBottomInset == key.reservedBottomInset,
+              cachedKey.fontSize == key.fontSize,
               let displacement = maximumAnchorDisplacement(from: cachedKey.candidates, to: key.candidates),
               displacement <= labelPlacementReuseDistance else {
             return nil

@@ -63,4 +63,18 @@ final class MoonPhaseTests: XCTestCase {
         XCTAssertEqual(summary.moonPhaseIcon, MoonPhase.icon(phase: summary.moonPhaseAtMidnight))
         XCTAssertEqual(summary.moonIllumination, MoonPhase.illumination(phase: summary.moonPhaseAtMidnight))
     }
+
+    // MARK: - 半球に合わせたアイコン
+
+    func test_icon_usesMirroredSymbolInSouthernHemisphere() {
+        XCTAssertEqual(MoonPhase.icon(phase: 0.25, isSouthernHemisphere: false), "moonphase.first.quarter")
+        XCTAssertEqual(MoonPhase.icon(phase: 0.25, isSouthernHemisphere: true), "moonphase.first.quarter.inverse")
+        XCTAssertEqual(MoonPhase.icon(phase: 0.9, isSouthernHemisphere: true), "moonphase.waning.crescent.inverse")
+    }
+
+    /// 新月と満月は左右対称なので、南半球でも同じシンボルを使う。
+    func test_icon_keepsSymmetricPhasesInSouthernHemisphere() {
+        XCTAssertEqual(MoonPhase.icon(phase: 0.0, isSouthernHemisphere: true), "moonphase.new.moon")
+        XCTAssertEqual(MoonPhase.icon(phase: 0.5, isSouthernHemisphere: true), "moonphase.full.moon")
+    }
 }

@@ -162,6 +162,26 @@ final class FavoriteLocationTests: XCTestCase {
         defaults.removePersistentDomain(forName: suiteName)
     }
 
+    func test_favoriteLocationStore_unreadableData_isBackedUpBeforeOverwrite() {
+        let suiteName = "test.favorites.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let unreadable = Data("not json".utf8)
+        defaults.set(unreadable, forKey: FavoriteLocationStore.storageKey)
+
+        let store = FavoriteLocationStore(userDefaults: defaults)
+        XCTAssertTrue(store.loadAll().isEmpty)
+
+        store.save([
+            FavoriteLocation(
+                id: UUID(), name: "新規", latitude: 35.0, longitude: 139.0,
+                timeZoneIdentifier: "Asia/Tokyo", createdAt: Date(timeIntervalSince1970: 0)
+            )
+        ])
+
+        XCTAssertEqual(defaults.data(forKey: FavoriteLocationStore.unreadableBackupKey), unreadable)
+    }
+
     func test_favoriteLocationStore_emptyByDefault() {
         let suiteName = "test.favorites.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!

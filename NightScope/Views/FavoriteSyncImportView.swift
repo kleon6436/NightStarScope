@@ -195,7 +195,7 @@ private struct FavoriteSyncImportRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(location.name)
                         .foregroundStyle(.primary)
-                    Text(L10n.format("%.4f, %.4f", location.latitude, location.longitude))
+                    Text(verbatim: DisplayFormat.coordinate(latitude: location.latitude, longitude: location.longitude))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

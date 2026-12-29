@@ -61,9 +61,26 @@ final class DashboardViewModel {
     var searchText: String = ""
     private(set) var selectionOrder: [UUID] = []
     private(set) var lastSwap: SwappedSelection?
-    private(set) var matrix: ComparisonMatrix = .empty
+    /// 観測モードの補正を掛ける前の計算結果。
+    private var baseMatrix: ComparisonMatrix = .empty {
+        didSet { adjustedMatrixCache = nil }
+    }
+    /// 表示・並べ替え・最良地点の判定に使う行列。選択中の観測モードで指数を補正してある。
+    var matrix: ComparisonMatrix {
+        // キャッシュを返す場合も baseMatrix を読み、Observation に変更を追跡させる。
+        let base = baseMatrix
+        let mode = observationModeProvider()
+        if let cache = adjustedMatrixCache, cache.mode == mode {
+            return cache.matrix
+        }
+        let adjusted = base.adjusted(for: mode)
+        adjustedMatrixCache = (mode, adjusted)
+        return adjusted
+    }
     private(set) var isRefreshing = false
     private(set) var lastError: String?
+    /// 一部の地点だけ天気を取得できなかったときの控えめな知らせ。全滅時は `lastError` を使う。
+    private(set) var partialWeatherFailureNotice: String?
     private(set) var isInitialLoad = true
 
     static let maxSelection = 6
@@ -82,12 +99,17 @@ final class DashboardViewModel {
     @ObservationIgnored private var pendingSwaps: [PendingSwap] = []
     @ObservationIgnored private var refreshGeneration = 0
     @ObservationIgnored private var didApplyInitialSelection = false
+    @ObservationIgnored private let observationModeProvider: () -> ObservationMode
+    /// セル描画のたびに全セルを補正し直さないよう、モードごとの補正結果を保持する。
+    @ObservationIgnored private var adjustedMatrixCache: (mode: ObservationMode, matrix: ComparisonMatrix)?
 
     /// お気に入りストアと比較コントローラを接続し、初期状態を読み込む。
     init(
         comparisonController: some ComparisonControlling,
-        favoriteStore: some FavoriteLocationStoring
+        favoriteStore: some FavoriteLocationStoring,
+        observationModeProvider: @escaping () -> ObservationMode = { .general }
     ) {
+        self.observationModeProvider = observationModeProvider
         self.comparisonController = comparisonController
         self.favoriteStore = favoriteStore
         self.searchController = DashboardSearchController()
@@ -148,8 +170,9 @@ final class DashboardViewModel {
         if selectedIDs.isEmpty {
             refreshTask?.cancel()
             refreshGeneration += 1
-            matrix = .empty
+            baseMatrix = .empty
             lastError = nil
+            partialWeatherFailureNotice = nil
             isRefreshing = false
         } else if triggerRefresh {
             _ = requestRefresh()
@@ -285,10 +308,16 @@ final class DashboardViewModel {
     func bestLocationID(for date: Date) -> UUID? {
         guard let matrixDate = matchingMatrixDate(for: date) else { return nil }
 
-        let scoredLocations = matrix.locations.compactMap { location -> (location: FavoriteLocation, score: Int)? in
-            guard let score = cell(for: location.id, date: matrixDate)?.index?.score else { return nil }
-            return (location: location, score: score)
+        let scoredCells = matrix.locations.compactMap { location -> (location: FavoriteLocation, index: StarGazingIndex)? in
+            guard let index = cell(for: location.id, date: matrixDate)?.index else { return nil }
+            return (location: location, index: index)
         }
+        // 天気を取得できなかった地点の指数は天気抜きの見込み値で、悪天候の地点より高く出やすい。
+        // 天気のある地点が 1 つでもあれば、見込み値の地点を最良の候補にしない。
+        let hasAnyWeather = scoredCells.contains { $0.index.hasWeatherData }
+        let scoredLocations = scoredCells
+            .filter { !hasAnyWeather || $0.index.hasWeatherData }
+            .map { (location: $0.location, score: $0.index.score) }
 
         guard let highestScore = scoredLocations.map(\.score).max() else { return nil }
 
@@ -448,8 +477,9 @@ final class DashboardViewModel {
 
         let locations = availableFavorites.filter { selectedIDs.contains($0.id) }
         if locations.isEmpty {
-            matrix = .empty
+            baseMatrix = .empty
             lastError = nil
+            partialWeatherFailureNotice = nil
             isInitialLoad = false
             isRefreshing = false
             refreshTask = nil
@@ -458,7 +488,7 @@ final class DashboardViewModel {
 
         isRefreshing = true
         if isInitialLoad {
-            matrix = makeLoadingMatrix(locations: locations, referenceDate: referenceDate)
+            baseMatrix = makeLoadingMatrix(locations: locations, referenceDate: referenceDate)
         }
 
         let task = Task { @MainActor [weak self, locations, referenceDate] in
@@ -472,12 +502,16 @@ final class DashboardViewModel {
             let computed = await self.comparisonController.computeMatrix(referenceDate: referenceDate, locations: locations)
             guard generation == self.refreshGeneration, !Task.isCancelled else { return }
 
-            self.matrix = computed
+            self.baseMatrix = computed
             // 計算結果が空、またはすべての地点で天気の取得に失敗したときは、再試行できるようエラーを出す。
             let didAllWeatherFail = !computed.locations.isEmpty
                 && computed.locations.allSatisfy { computed.weatherFailedLocationIDs.contains($0.id) }
             self.lastError = (computed.locations.isEmpty || didAllWeatherFail)
                 ? L10n.tr("ダッシュボードのデータ取得に失敗しました")
+                : nil
+            let didSomeWeatherFail = computed.locations.contains { computed.weatherFailedLocationIDs.contains($0.id) }
+            self.partialWeatherFailureNotice = (didSomeWeatherFail && !didAllWeatherFail)
+                ? L10n.tr("一部の地点の天気を取得できませんでした")
                 : nil
             self.isInitialLoad = false
         }
@@ -486,12 +520,10 @@ final class DashboardViewModel {
     }
 
     private func existingFavorite(near coordinate: CLLocationCoordinate2D) -> FavoriteLocation? {
-        // 近接座標は同一地点として扱い、重複登録を防ぐ。
-        let targetLocation = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
-
-        return availableFavorites.first { favorite in
-            let favoriteLocation = CLLocation(latitude: favorite.latitude, longitude: favorite.longitude)
-            return favoriteLocation.distance(from: targetLocation) <= 100
+        // 同期や一覧の集合演算と同じ基準（FavoriteLocation.isNear）で同一地点を判定する。
+        // 基準が食い違うと、ここで別地点として登録した地点が同期時に同一扱いで片方だけ落ちる。
+        availableFavorites.first {
+            $0.isNear(latitude: coordinate.latitude, longitude: coordinate.longitude)
         }
     }
 

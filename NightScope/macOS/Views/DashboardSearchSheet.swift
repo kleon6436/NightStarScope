@@ -71,14 +71,7 @@ struct DashboardSearchSection: View {
         }
         .padding(.horizontal, Spacing.sm)
         .padding(.vertical, Spacing.xs)
-        .background(
-            RoundedRectangle(cornerRadius: Layout.smallCornerRadius)
-                .fill(Color(nsColor: .controlBackgroundColor))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: Layout.smallCornerRadius)
-                .strokeBorder(Color.secondary.opacity(0.15), lineWidth: 1)
-        )
+        .inlineBannerSurface()
     }
 
     @ViewBuilder
@@ -114,14 +107,7 @@ struct DashboardSearchSection: View {
         }
         .padding(.horizontal, Spacing.sm)
         .padding(.vertical, Spacing.xs)
-        .background(
-            RoundedRectangle(cornerRadius: Layout.smallCornerRadius)
-                .fill(Color(nsColor: .controlBackgroundColor))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: Layout.smallCornerRadius)
-                .strokeBorder(Color.secondary.opacity(0.15), lineWidth: 1)
-        )
+        .inlineBannerSurface()
     }
 
     private func failureView(message: String) -> some View {
@@ -140,14 +126,7 @@ struct DashboardSearchSection: View {
         }
         .padding(.horizontal, Spacing.sm)
         .padding(.vertical, Spacing.xs)
-        .background(
-            RoundedRectangle(cornerRadius: Layout.smallCornerRadius)
-                .fill(Color(nsColor: .controlBackgroundColor))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: Layout.smallCornerRadius)
-                .strokeBorder(Color.secondary.opacity(0.15), lineWidth: 1)
-        )
+        .inlineBannerSurface()
         .accessibilityLabel(L10n.format("エラー: %@", message))
     }
 
@@ -177,14 +156,7 @@ struct DashboardSearchSection: View {
         }
         .frame(maxHeight: maxHeight)
         .scrollBounceBehavior(.basedOnSize)
-        .background(
-            RoundedRectangle(cornerRadius: Layout.smallCornerRadius)
-                .fill(Color(nsColor: .controlBackgroundColor))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: Layout.smallCornerRadius)
-                .strokeBorder(Color.secondary.opacity(0.15), lineWidth: 1)
-        )
+        .inlineBannerSurface()
     }
 
     private func handleSubmit() {

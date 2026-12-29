@@ -292,7 +292,9 @@ struct StarGazingIndex {
         case excellent, good, fair, poor, bad
     }
 
-    var tier: Tier {
+    var tier: Tier { Self.tier(forScore: score) }
+
+    static func tier(forScore score: Int) -> Tier {
         switch score {
         case 90...100: return .excellent
         case 75..<90:  return .good
@@ -345,7 +347,9 @@ struct StarGazingIndex {
                 milkyWayScore: 0,
                 constellationScore: 0,
                 weatherScore: nightWeather.map { computeWeatherScore(weather: $0) } ?? 0,
-                lightPollutionScore: 0,
+                // 光害は暗時間の有無と無関係な地点の性質。0 点のまま返すと、モード補正が
+                // 「光害データあり・最悪」として扱い、月・惑星モードの点を不当に下げる。
+                lightPollutionScore: computeLightPollutionScore(bortleClass: bortleClass),
                 hasWeatherData: nightWeather != nil,
                 hasLightPollutionData: bortleClass != nil
             )
@@ -370,7 +374,12 @@ struct StarGazingIndex {
             let weatherPts = computeWeatherScore(weather: scoringWeather)
             // 合計: 星座(0-30) + 気象(0-40) + 光害(0-30) = 0-100
             let adjustedConstellation = computeConstellationScore(nightSummary: scoringSummary)
-            let rawTotal = min(100, adjustedConstellation + weatherPts + lightPollution)
+            // 光害データなし（収録範囲外など）は、星座(0-30) + 気象(0-40) の 70 点を満点として換算する。
+            // 換算しないと、快晴の新月でも 70 点で頭打ちになり「良い星空」以上に届かない。
+            let rawSum = adjustedConstellation + weatherPts + lightPollution
+            let rawTotal = hasLP
+                ? min(100, rawSum)
+                : min(100, Int((Double(rawSum) / Double(maxConstellationScore + maxWeatherScore) * 100.0).rounded()))
             let cappedTotal = applyBadWeatherCap(
                 to: rawTotal,
                 nonWeatherBase: adjustedConstellation + lightPollution,

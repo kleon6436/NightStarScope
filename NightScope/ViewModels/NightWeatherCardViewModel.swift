@@ -51,9 +51,14 @@ final class NightWeatherCardViewModel {
         L10n.format("降水 %.1f mm", value)
     }
 
+    /// 降水量と雲量を 1 行にまとめる。降水が無い夜は雲量だけにして、狭いカードで行が省略されないようにする。
     func formatMetrics(precipitation: Double, cloudCover: Double) -> String {
-        L10n.format("%@ ・ %@", formatPrecipitation(precipitation), formatCloudCover(cloudCover))
+        guard precipitation >= Self.minimumDisplayedPrecipitation else { return formatCloudCover(cloudCover) }
+        return L10n.format("%@ ・ %@", formatPrecipitation(precipitation), formatCloudCover(cloudCover))
     }
+
+    /// 小数 1 桁の表示で 0.0 mm にならない最小の降水量。
+    private static let minimumDisplayedPrecipitation = 0.05
 
     /// 選択済み単位で風速を整形する。
     func formatWindSpeed(_ value: Double) -> String {
@@ -99,8 +104,9 @@ final class NightWeatherCardViewModel {
         L10n.tr("取得失敗")
     }
 
-    func errorPrimaryText(_ message: String) -> String {
-        message
+    /// カードには短い定型文だけを出す。詳しい原因と再試行は画面下のエラーバナーが担う。
+    func errorPrimaryText() -> String {
+        L10n.tr("天気を取得できませんでした")
     }
 
     func errorSecondaryText() -> String {
@@ -157,10 +163,11 @@ final class NightWeatherCardViewModel {
         isCoverageIncomplete: Bool,
         errorMessage: String? = nil
     ) -> String {
-        if isLoading { return L10n.tr("天気 夜間: 取得中") }
+        // 判定順はカードの表示（NightWeatherCard）と同じにする。再取得中でも値が出ていれば値を読む。
         if isCoverageIncomplete {
             return L10n.tr("天気 夜間: 予報一部のみ、夜間を最後まで評価できません、星空指数には反映していません")
         }
+        if weather == nil, isLoading { return L10n.tr("天気 夜間: 取得中") }
         if let errorMessage, weather == nil {
             return L10n.format("天気 夜間: 取得失敗、%@、再試行してください", errorMessage)
         }
@@ -177,8 +184,9 @@ final class NightWeatherCardViewModel {
             formatWindSpeed(w.avgWindSpeed)
         )
             + (w.nightTemperatureRange.map {
-                "。" + TemperatureFormat.accessibilityRange(high: $0.upperBound, low: $0.lowerBound)
+                L10n.tr("reason.separator")
+                    + TemperatureFormat.accessibilityRange(high: $0.upperBound, low: $0.lowerBound)
             } ?? "")
-            + (showDewRiskWarning(w) ? "。\(dewRiskAccessibilityLabel(w))" : "")
+            + (showDewRiskWarning(w) ? L10n.tr("reason.separator") + dewRiskAccessibilityLabel(w) : "")
     }
 }
