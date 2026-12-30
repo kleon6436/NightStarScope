@@ -172,7 +172,7 @@ struct DashboardWindowView: View {
                     }
             }
             .disabled(viewModel.isRefreshing)
-            .help("\(L10n.tr("データを更新")) (⌘R)")
+            .help(Text(verbatim: "\(L10n.tr("データを更新")) (⌘R)"))
         }
     }
 

@@ -1748,6 +1748,39 @@ final class AppControllerTests: XCTestCase {
         sleeper.cancelAll()
     }
 
+    /// 天気を待っている間に別の地点を選ぶと、先の取得は取り消される。
+    /// 取り消された側は待機中の印を下ろさないため、後の地点の天気が届いた時点で計算中の表示が終わることを確かめる。
+    func test_locationChange_supersededWhileAwaitingWeather_finishesWithLatestLocation() async {
+        let locationController = makeTokyoLocationController()
+        let weatherService = GatedWeatherService()
+        let sleeper = AppControllerForegroundRefreshTests.ManualSleeper()
+        let appController = AppController(
+            locationController: locationController,
+            weatherService: weatherService,
+            calculationService: RequestedDaysNightCalculationService(),
+            now: { [self] in tokyoDate(13, 21) },
+            delaySleep: { try await sleeper.sleep($0) }
+        )
+
+        locationController.selectCoordinate(CLLocationCoordinate2D(latitude: 34.6937, longitude: 135.5023))
+        await waitUntil(timeout: 2.0) { weatherService.isWaiting && appController.nightSummary != nil }
+
+        let latest = CLLocationCoordinate2D(latitude: 43.0618, longitude: 141.3545)
+        locationController.selectCoordinate(latest)
+        try? await Task.sleep(nanoseconds: 100_000_000)
+
+        XCTAssertNil(appController.starGazingIndex, "後の地点の天気が届く前に指数を出さない")
+        XCTAssertTrue(appController.isCalculating)
+
+        weatherService.release()
+
+        await waitUntil(timeout: 2.0) { appController.starGazingIndex != nil && !appController.isCalculating }
+        XCTAssertNotNil(appController.starGazingIndex)
+        XCTAssertFalse(appController.isCalculating)
+        XCTAssertEqual(appController.nightSummary?.location.latitude ?? 0, latest.latitude, accuracy: 0.0001)
+        sleeper.cancelAll()
+    }
+
     // MARK: - 暫定のタイムゾーンで保存したお気に入り
 
     /// 選択中の地点のタイムゾーンが確定したら、同じ地点を暫定のタイムゾーンで保存していたお気に入りを書き換える。
