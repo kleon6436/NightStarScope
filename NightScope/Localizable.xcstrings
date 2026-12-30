@@ -730,9 +730,6 @@
         }
       }
     },
-    "N" : {
-
-    },
     "observation.mode.change" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1101,9 +1098,6 @@
         }
       }
     },
-    "S" : {
-
-    },
     "starmap.kind.galacticCenter" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1210,9 +1204,6 @@
           }
         }
       }
-    },
-    "W" : {
-
     },
     "Weather data sources" : {
       "extractionState" : "manual",
