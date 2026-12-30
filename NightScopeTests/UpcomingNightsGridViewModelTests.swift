@@ -267,7 +267,7 @@ final class UpcomingNightsGridViewModelTests: XCTestCase {
     }
 
     func test_observationModePreference_persistsSelection() {
-        let suiteName = "ObservationModePreferenceTests"
+        let suiteName = TestDefaultsSuite.name("ObservationModePreferenceTests")
         let defaults = UserDefaults(suiteName: suiteName)!
         defaults.removePersistentDomain(forName: suiteName)
 
@@ -279,7 +279,7 @@ final class UpcomingNightsGridViewModelTests: XCTestCase {
     }
 
     func test_observationModePreference_migratesLegacyDeepSkyToMilkyWay() {
-        let suiteName = "ObservationModePreferenceLegacyMigrationTests"
+        let suiteName = TestDefaultsSuite.name("ObservationModePreferenceLegacyMigrationTests")
         let defaults = UserDefaults(suiteName: suiteName)!
         defaults.removePersistentDomain(forName: suiteName)
         defaults.set("deepSky", forKey: "observation.mode.test")
@@ -291,7 +291,7 @@ final class UpcomingNightsGridViewModelTests: XCTestCase {
     }
 
     func test_observationModePreference_migratesLegacyLunarPlanetaryToMoon() {
-        let suiteName = "ObservationModePreferenceLegacyLunarPlanetaryMigrationTests"
+        let suiteName = TestDefaultsSuite.name("ObservationModePreferenceLegacyLunarPlanetaryMigrationTests")
         let defaults = UserDefaults(suiteName: suiteName)!
         defaults.removePersistentDomain(forName: suiteName)
         defaults.set("lunarPlanetary", forKey: "observation.mode.test")
@@ -304,7 +304,7 @@ final class UpcomingNightsGridViewModelTests: XCTestCase {
 
     func test_starGazingIndexForDate_appliesObservationModeAdjustment() async {
         let preference = ObservationModePreference(
-            userDefaults: UserDefaults(suiteName: #function)!,
+            userDefaults: UserDefaults(suiteName: TestDefaultsSuite.name())!,
             key: #function
         )
         preference.mode = .moon
@@ -393,7 +393,7 @@ final class UpcomingNightsGridViewModelTests: XCTestCase {
     /// モード補正もベース指数と同じ（AppController に注入した）現在時刻で部分予報を判定する。
     func test_starGazingIndexForDate_usesInjectedNowForModeAdjustment() async {
         let preference = ObservationModePreference(
-            userDefaults: UserDefaults(suiteName: #function)!,
+            userDefaults: UserDefaults(suiteName: TestDefaultsSuite.name())!,
             key: #function
         )
         preference.mode = .moon

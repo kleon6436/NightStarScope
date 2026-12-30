@@ -1785,7 +1785,7 @@ final class AppControllerTests: XCTestCase {
 
     /// 選択中の地点のタイムゾーンが確定したら、同じ地点を暫定のタイムゾーンで保存していたお気に入りを書き換える。
     func test_timeZoneConfirmation_rewritesProvisionalFavoriteTimeZone() async throws {
-        let suiteName = "test.appcontroller.favorites.\(UUID().uuidString)"
+        let suiteName = TestDefaultsSuite.name("test.appcontroller.favorites")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let honolulu = CLLocationCoordinate2D(latitude: 21.3069, longitude: -157.8583)

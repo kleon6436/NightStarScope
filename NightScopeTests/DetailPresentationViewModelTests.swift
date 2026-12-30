@@ -277,7 +277,7 @@ final class DetailViewModelTests: XCTestCase {
     /// モード補正もベース指数と同じ（AppController に注入した）現在時刻で部分予報を判定する。
     func test_displayedStarGazingIndex_usesInjectedNowForModeAdjustment() {
         let preference = ObservationModePreference(
-            userDefaults: UserDefaults(suiteName: #function)!,
+            userDefaults: UserDefaults(suiteName: TestDefaultsSuite.name())!,
             key: #function
         )
         preference.mode = .moon

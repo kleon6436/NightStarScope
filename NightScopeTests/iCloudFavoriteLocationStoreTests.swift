@@ -21,7 +21,7 @@ final class iCloudFavoriteLocationStoreTests: XCTestCase {
     func test_isSyncStalled_followsWhetherListFitsInKVStore() throws {
         let kvStore = FakeKeyValueStore()
         let center = NotificationCenter()
-        let suiteName = "iCloudFavoriteLocationStoreTests.\(UUID().uuidString)"
+        let suiteName = TestDefaultsSuite.name("iCloudFavoriteLocationStoreTests")
         let fallbackDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { fallbackDefaults.removePersistentDomain(forName: suiteName) }
         let store = iCloudFavoriteLocationStore(
@@ -67,7 +67,7 @@ final class iCloudFavoriteLocationStoreTests: XCTestCase {
     func test_externalChange_postedFromBackground_doesNotTrapAndUpdatesOnMain() throws {
         let kvStore = FakeKeyValueStore()
         let center = NotificationCenter()
-        let suiteName = "iCloudFavoriteLocationStoreTests.\(UUID().uuidString)"
+        let suiteName = TestDefaultsSuite.name("iCloudFavoriteLocationStoreTests")
         let fallbackDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { fallbackDefaults.removePersistentDomain(forName: suiteName) }
 

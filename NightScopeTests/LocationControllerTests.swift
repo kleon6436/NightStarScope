@@ -163,7 +163,7 @@ final class LocationControllerTests: XCTestCase {
     }
 
     func test_UserDefaultsLocationStorage_zeroCoordinatesRoundTrip() {
-        let suiteName = "LocationControllerTests.\(UUID().uuidString)"
+        let suiteName = TestDefaultsSuite.name("LocationControllerTests")
         guard let userDefaults = UserDefaults(suiteName: suiteName) else {
             return XCTFail("テスト用 UserDefaults を生成できませんでした")
         }

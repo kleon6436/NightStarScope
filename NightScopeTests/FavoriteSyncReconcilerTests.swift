@@ -157,7 +157,7 @@ final class FavoriteSyncReconcilerTests: XCTestCase {
         iCloudSyncEnabled: Bool = true,
         legacyMigrated: Bool = false
     ) throws -> Environment {
-        let suiteName = "FavoriteSyncReconcilerTests.\(UUID().uuidString)"
+        let suiteName = TestDefaultsSuite.name("FavoriteSyncReconcilerTests")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         addTeardownBlock { UserDefaults().removePersistentDomain(forName: suiteName) }
         let center = NotificationCenter()

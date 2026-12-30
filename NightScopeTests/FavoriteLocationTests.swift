@@ -143,7 +143,7 @@ final class FavoriteLocationTests: XCTestCase {
     // MARK: - FavoriteLocationStore persistence
 
     func test_favoriteLocationStore_roundTrips() {
-        let suiteName = "test.favorites.\(UUID().uuidString)"
+        let suiteName = TestDefaultsSuite.name("test.favorites")
         let defaults = UserDefaults(suiteName: suiteName)!
         let store = FavoriteLocationStore(userDefaults: defaults)
 
@@ -163,7 +163,7 @@ final class FavoriteLocationTests: XCTestCase {
     }
 
     func test_favoriteLocationStore_unreadableData_isBackedUpBeforeOverwrite() {
-        let suiteName = "test.favorites.\(UUID().uuidString)"
+        let suiteName = TestDefaultsSuite.name("test.favorites")
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let unreadable = Data("not json".utf8)
@@ -184,7 +184,7 @@ final class FavoriteLocationTests: XCTestCase {
 
     /// 1 件だけ形式が壊れていても、残りの地点は読み込む。
     func test_favoriteLocationStore_dropsOnlyUnreadableElements() throws {
-        let suiteName = "test.favorites.\(UUID().uuidString)"
+        let suiteName = TestDefaultsSuite.name("test.favorites")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let good = FavoriteLocation(name: "札幌", latitude: 43.0618, longitude: 141.3545, timeZoneIdentifier: "Asia/Tokyo")
@@ -199,7 +199,7 @@ final class FavoriteLocationTests: XCTestCase {
 
     /// 範囲外の座標と重複した ID の地点は読み込まない（計算・地図・ID をキーにした辞書を壊さないため）。
     func test_favoriteLocationStore_dropsInvalidCoordinatesAndDuplicateIDs() throws {
-        let suiteName = "test.favorites.\(UUID().uuidString)"
+        let suiteName = TestDefaultsSuite.name("test.favorites")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let valid = FavoriteLocation(name: "有効", latitude: 35.0, longitude: 139.0, timeZoneIdentifier: "Asia/Tokyo")
@@ -216,7 +216,7 @@ final class FavoriteLocationTests: XCTestCase {
 
     /// 旧版が一覧ごと退避したデータは、次の起動で読める地点を取り戻し、退避データを消す。
     func test_favoriteLocationStore_recoversReadableFavoritesFromBackup() throws {
-        let suiteName = "test.favorites.\(UUID().uuidString)"
+        let suiteName = TestDefaultsSuite.name("test.favorites")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let current = FavoriteLocation(name: "現在", latitude: 35.0, longitude: 139.0, timeZoneIdentifier: "Asia/Tokyo")
@@ -265,7 +265,7 @@ final class FavoriteLocationTests: XCTestCase {
     }
 
     func test_favoriteLocationStore_emptyByDefault() {
-        let suiteName = "test.favorites.\(UUID().uuidString)"
+        let suiteName = TestDefaultsSuite.name("test.favorites")
         let defaults = UserDefaults(suiteName: suiteName)!
         let store = FavoriteLocationStore(userDefaults: defaults)
 
