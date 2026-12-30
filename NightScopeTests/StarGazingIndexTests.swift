@@ -1093,6 +1093,104 @@ final class StarGazingIndexTests: XCTestCase {
         XCTAssertGreaterThan(adjusted.score, 74)
     }
 
+    /// 月が一晩じゅう地平線下の夜は、天気と光害が良くても月モードを「観測困難」に抑える。
+    func test_adjusted_moonMode_moonNeverUp_isCappedAsDifficult() {
+        let summary = makeIdealDarkSummary(moonPhase: 0.5, moonAltitude: -10)
+        let weather = makeWeather(cloud: 5, precip: 0, wind: 4, humidity: 35, dewpointSpread: 18, visibility: 25_000, windGusts: 10)
+        let idx = computeIndex(nightSummary: summary, weather: weather, bortleClass: 3.0)
+        let adjusted = idx.adjusted(for: .moon, nightSummary: summary, weather: expandWeatherCoverage(weather, for: summary))
+
+        XCTAssertEqual(StarGazingIndex.moonObservableFraction(for: summary), 0)
+        XCTAssertLessThanOrEqual(adjusted.score, 34)
+    }
+
+    /// 月が低い（10° 以下）だけの夜も、観測できる高さに達しないため同じ扱いにする。
+    func test_adjusted_moonMode_moonOnlyNearHorizon_isCappedAsDifficult() {
+        let summary = makeIdealDarkSummary(moonPhase: 0.5, moonAltitude: 5)
+        let weather = makeWeather(cloud: 5, precip: 0, wind: 4, humidity: 35, dewpointSpread: 18, visibility: 25_000, windGusts: 10)
+        let idx = computeIndex(nightSummary: summary, weather: weather, bortleClass: 3.0)
+        let adjusted = idx.adjusted(for: .moon, nightSummary: summary, weather: expandWeatherCoverage(weather, for: summary))
+
+        XCTAssertLessThanOrEqual(adjusted.score, 34)
+    }
+
+    /// 新月（輝面比ほぼ 0）は月が空にあっても見えないため、月モードを「不向き」に抑える。
+    func test_adjusted_moonMode_newMoon_isCappedAsPoor() {
+        let summary = makeIdealDarkSummary(moonPhase: 0.0, moonAltitude: 30)
+        let weather = makeWeather(cloud: 5, precip: 0, wind: 4, humidity: 35, dewpointSpread: 18, visibility: 25_000, windGusts: 10)
+        let idx = computeIndex(nightSummary: summary, weather: weather, bortleClass: 3.0)
+        let adjusted = idx.adjusted(for: .moon, nightSummary: summary, weather: expandWeatherCoverage(weather, for: summary))
+
+        XCTAssertLessThanOrEqual(adjusted.score, 49)
+    }
+
+    /// 暗時間 7 時間のうち 1 時間だけ霧雨の夜は、総合指数と同じくモード補正でも悪天候の上限を掛けない。
+    func test_adjusted_singleDrizzleHour_doesNotCapModeScore() {
+        let summary = makeIdealDarkSummary(moonPhase: 0.02, moonAltitude: -10)
+        let base = Date(timeIntervalSince1970: 0)
+        let hours = (0..<7).map { offset in
+            makeOffsetHourlyWeather(
+                base: base, hourOffset: offset, cloud: 5, precip: 0, wind: 4,
+                humidity: 35, dewpoint: -5, weatherCode: offset == 3 ? 51 : 0
+            )
+        }
+        let weather = DayWeatherSummary(date: base, nighttimeHours: hours)
+        let idx = StarGazingIndex.compute(nightSummary: summary, weather: weather, bortleClass: 3.0)
+        XCTAssertGreaterThan(idx.score, 49, "総合指数は上限なし")
+
+        for mode in [ObservationMode.planetary, .meteors, .photography] {
+            let adjusted = idx.adjusted(for: mode, nightSummary: summary, weather: weather)
+            XCTAssertGreaterThan(adjusted.score, 49, "\(mode) が 1 時間の霧雨で上限に掛かった")
+        }
+    }
+
+    /// 暗時間のすべてが霧雨なら、モード補正でも「観測困難」に抑える。
+    func test_adjusted_allDrizzleHours_capsModeScoreAsDifficult() {
+        let summary = makeIdealDarkSummary(moonPhase: 0.02, moonAltitude: -10)
+        let base = Date(timeIntervalSince1970: 0)
+        let hours = (0..<7).map { offset in
+            makeOffsetHourlyWeather(
+                base: base, hourOffset: offset, cloud: 5, precip: 0, wind: 4,
+                humidity: 35, dewpoint: -5, weatherCode: 51
+            )
+        }
+        let weather = DayWeatherSummary(date: base, nighttimeHours: hours)
+        let idx = StarGazingIndex.compute(nightSummary: summary, weather: weather, bortleClass: 3.0)
+
+        let adjusted = idx.adjusted(for: .planetary, nightSummary: summary, weather: weather)
+        XCTAssertLessThanOrEqual(adjusted.score, 34)
+    }
+
+    /// 天気なしの換算は四捨五入する（切り捨てると光害なしの換算と 1 点ずれる）。
+    func test_compute_withoutWeather_roundsScaledScore() {
+        let summary = makeIdealDarkSummary(moonPhase: 0.0, moonAltitude: -10)
+        var sawRoundedUp = false
+        for bortle in stride(from: 3.0, through: 9.0, by: 0.25) {
+            let idx = computeIndex(nightSummary: summary, bortleClass: bortle)
+            let exact = Double(idx.constellationScore + idx.lightPollutionScore) / 60.0 * 100.0
+            let rounded = Int(exact.rounded())
+            XCTAssertLessThanOrEqual(idx.score, rounded)
+            if rounded > Int(exact), idx.score == rounded {
+                sawRoundedUp = true
+            }
+        }
+        XCTAssertTrue(sawRoundedUp, "端数を切り上げる例が 1 つは必要")
+    }
+
+    /// 光害データなしで全時間が観測不可のとき、上限は星座 30 点を母数に換算する（60 点母数だと半分になる）。
+    func test_compute_fullyBlockedWithoutLightPollution_scalesAgainstConstellationOnly() {
+        let summary = makeIdealDarkSummary(moonPhase: 0.0, moonAltitude: -10)
+        let weather = makeWeather(cloud: 100, precip: 2, wind: 5, humidity: 90, dewpointSpread: 1, weatherCode: 63)
+        let idx = computeIndex(nightSummary: summary, weather: weather, bortleClass: nil)
+
+        XCTAssertGreaterThan(idx.constellationScore, 0)
+        let expected = Int(Double(idx.constellationScore) / 30.0 * 34.0)
+        XCTAssertLessThanOrEqual(idx.score, 34)
+        XCTAssertGreaterThan(expected, Int(Double(idx.constellationScore) / 60.0 * 34.0))
+        XCTAssertLessThanOrEqual(idx.score, expected)
+        XCTAssertGreaterThan(idx.score, Int(Double(idx.constellationScore) / 60.0 * 34.0))
+    }
+
     func test_adjusted_planetaryMode_prioritizesStableAir() {
         let summary = makeIdealDarkSummary(moonPhase: 0.1, moonAltitude: -10)
         let weather = makeWeather(cloud: 10, precip: 0, wind: 22, humidity: 40, dewpointSpread: 20, visibility: 25_000, windGusts: 40)

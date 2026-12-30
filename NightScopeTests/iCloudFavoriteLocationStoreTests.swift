@@ -17,6 +17,53 @@ final class iCloudFavoriteLocationStoreTests: XCTestCase {
         func synchronize() -> Bool { true }
     }
 
+    /// 一覧が iCloud の容量の上限を超えて書けない間は、同期が止まっていることを公開する。
+    func test_isSyncStalled_followsWhetherListFitsInKVStore() throws {
+        let kvStore = FakeKeyValueStore()
+        let center = NotificationCenter()
+        let suiteName = "iCloudFavoriteLocationStoreTests.\(UUID().uuidString)"
+        let fallbackDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { fallbackDefaults.removePersistentDomain(forName: suiteName) }
+        let store = iCloudFavoriteLocationStore(
+            kvStore: kvStore,
+            fallbackDefaults: fallbackDefaults,
+            notificationCenter: center
+        )
+        let reconciler = FavoriteSyncReconciler(
+            activeStore: store,
+            localDefaults: fallbackDefaults,
+            kvStore: kvStore,
+            toggleProvider: { true }
+        )
+        XCTAssertFalse(store.isSyncStalled)
+
+        let oversized = (0..<800).map { index in
+            FavoriteLocation(
+                name: "地点 \(index)",
+                latitude: -80 + Double(index) * 0.2,
+                longitude: -170 + Double(index) * 0.4,
+                timeZoneIdentifier: "Asia/Tokyo"
+            )
+        }
+        XCTAssertFalse(iCloudFavoriteLocationStore.fitsInKVStore(oversized))
+        store.save(oversized)
+
+        XCTAssertTrue(store.isSyncStalled)
+        XCTAssertTrue(reconciler.isSyncStalled)
+        // 再起動しても、iCloud へ書けていない状態を引き継ぐ。
+        let relaunched = iCloudFavoriteLocationStore(
+            kvStore: kvStore,
+            fallbackDefaults: fallbackDefaults,
+            notificationCenter: NotificationCenter()
+        )
+        XCTAssertTrue(relaunched.isSyncStalled)
+
+        store.save(Array(oversized.prefix(3)))
+
+        XCTAssertFalse(store.isSyncStalled)
+        XCTAssertFalse(reconciler.isSyncStalled)
+    }
+
     func test_externalChange_postedFromBackground_doesNotTrapAndUpdatesOnMain() throws {
         let kvStore = FakeKeyValueStore()
         let center = NotificationCenter()

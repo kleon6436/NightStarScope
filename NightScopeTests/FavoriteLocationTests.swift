@@ -182,6 +182,88 @@ final class FavoriteLocationTests: XCTestCase {
         XCTAssertEqual(defaults.data(forKey: FavoriteLocationStore.unreadableBackupKey), unreadable)
     }
 
+    /// 1 件だけ形式が壊れていても、残りの地点は読み込む。
+    func test_favoriteLocationStore_dropsOnlyUnreadableElements() throws {
+        let suiteName = "test.favorites.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let good = FavoriteLocation(name: "札幌", latitude: 43.0618, longitude: 141.3545, timeZoneIdentifier: "Asia/Tokyo")
+        let goodJSON = try XCTUnwrap(String(data: JSONEncoder().encode(good), encoding: .utf8))
+        let json = "[\(goodJSON), {\"name\": \"壊れた地点\"}, 42]"
+        defaults.set(Data(json.utf8), forKey: FavoriteLocationStore.storageKey)
+
+        let store = FavoriteLocationStore(userDefaults: defaults)
+
+        XCTAssertEqual(store.loadAll(), [good])
+    }
+
+    /// 範囲外の座標と重複した ID の地点は読み込まない（計算・地図・ID をキーにした辞書を壊さないため）。
+    func test_favoriteLocationStore_dropsInvalidCoordinatesAndDuplicateIDs() throws {
+        let suiteName = "test.favorites.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let valid = FavoriteLocation(name: "有効", latitude: 35.0, longitude: 139.0, timeZoneIdentifier: "Asia/Tokyo")
+        let outOfRange = FavoriteLocation(name: "範囲外", latitude: 120.0, longitude: 139.0, timeZoneIdentifier: "Asia/Tokyo")
+        let duplicate = FavoriteLocation(id: valid.id, name: "重複", latitude: 43.0, longitude: 141.0, timeZoneIdentifier: "Asia/Tokyo")
+        let wrapped = FavoriteLocation(name: "折り返し", latitude: 10.0, longitude: 190.0, timeZoneIdentifier: "Pacific/Fiji")
+        defaults.set(try JSONEncoder().encode([valid, outOfRange, duplicate, wrapped]), forKey: FavoriteLocationStore.storageKey)
+
+        let loaded = FavoriteLocationStore(userDefaults: defaults).loadAll()
+
+        XCTAssertEqual(loaded.map(\.name), ["有効", "折り返し"])
+        XCTAssertEqual(loaded[1].longitude, -170.0, accuracy: 0.0001, "経度は ±180 に折り返す")
+    }
+
+    /// 旧版が一覧ごと退避したデータは、次の起動で読める地点を取り戻し、退避データを消す。
+    func test_favoriteLocationStore_recoversReadableFavoritesFromBackup() throws {
+        let suiteName = "test.favorites.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let current = FavoriteLocation(name: "現在", latitude: 35.0, longitude: 139.0, timeZoneIdentifier: "Asia/Tokyo")
+        let lost = FavoriteLocation(name: "退避", latitude: 43.0, longitude: 141.0, timeZoneIdentifier: "Asia/Tokyo")
+        let lostJSON = try XCTUnwrap(String(data: JSONEncoder().encode(lost), encoding: .utf8))
+        defaults.set(try JSONEncoder().encode([current]), forKey: FavoriteLocationStore.storageKey)
+        defaults.set(Data("[\(lostJSON), {\"broken\": true}]".utf8), forKey: FavoriteLocationStore.unreadableBackupKey)
+
+        let store = FavoriteLocationStore(userDefaults: defaults)
+
+        XCTAssertEqual(store.loadAll(), [current, lost])
+        XCTAssertNil(defaults.data(forKey: FavoriteLocationStore.unreadableBackupKey))
+        // 次の起動でも同じ一覧になる（取り戻した結果を保存している）。
+        XCTAssertEqual(FavoriteLocationStore(userDefaults: defaults).loadAll(), [current, lost])
+    }
+
+    // MARK: - 暫定のタイムゾーン
+
+    /// タイムゾーンが未確定の間に追加したお気に入りは、暫定（固定オフセット）として保存する。
+    /// 確定値のように見える識別子で保存すると、後から正しい値に直す契機がなくなる。
+    func test_addCurrentLocationToFavorites_whileTimeZoneProvisional_savesProvisionalIdentifier() {
+        let (vm, locationController, store) = makeSidebarViewModel()
+        locationController.selectedLocation = CLLocationCoordinate2D(latitude: 21.3069, longitude: -157.8583)
+        locationController.selectedTimeZone = TestTimeZones.tokyo
+        locationController.isSelectedTimeZoneProvisional = true
+
+        vm.addCurrentLocationToFavorites()
+
+        XCTAssertEqual(store.favorites.count, 1)
+        XCTAssertTrue(ApproximateTimeZoneResolver.isProvisionalIdentifier(store.favorites[0].timeZoneIdentifier))
+        XCTAssertEqual(
+            store.favorites[0].timeZoneIdentifier,
+            ApproximateTimeZoneResolver.provisionalIdentifier(
+                for: CLLocationCoordinate2D(latitude: 21.3069, longitude: -157.8583)
+            )
+        )
+    }
+
+    func test_addCurrentLocationToFavorites_withConfirmedTimeZone_savesSelectedIdentifier() {
+        let (vm, locationController, store) = makeSidebarViewModel()
+        locationController.selectedTimeZone = TestTimeZones.tokyo
+
+        vm.addCurrentLocationToFavorites()
+
+        XCTAssertEqual(store.favorites.first?.timeZoneIdentifier, "Asia/Tokyo")
+    }
+
     func test_favoriteLocationStore_emptyByDefault() {
         let suiteName = "test.favorites.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!

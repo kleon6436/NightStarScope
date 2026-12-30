@@ -34,6 +34,12 @@ final class FavoriteSyncReconciler {
     private(set) var localOnly: [FavoriteLocation] = []
     /// local モードで、iCloud にのみある地点（`KV − activeStore`）。`refresh()` で計算する。
     private(set) var cloudOnly: [FavoriteLocation] = []
+    /// iCloud の容量の上限を超え、一覧を iCloud へ書けていない状態かどうか。local モードでは常に false。
+    /// 設定画面の同期の節で「同期が止まっている」ことを知らせるために使う。
+    var isSyncStalled: Bool {
+        iCloudStore?.isSyncStalled ?? false
+    }
+
     /// この起動中に自動で iCloud に追加した地点の ID。お知らせを閉じると空に戻す（永続化しない）。
     private(set) var autoUploadedIDs: Set<UUID> = []
 

@@ -81,6 +81,8 @@ final class LocationController: NSObject, LocationProviding {
     private let searchService: LocationSearchServicing
     private let locationNameResolver: LocationNameResolving
     private let locationRequestTimeout: Duration
+    /// 端末のタイムゾーン識別子の取得元（テストで差し替える）。現在地の暫定タイムゾーンに使う。
+    private let deviceTimeZoneIdentifier: () -> String
 
     var selectedLocation: CLLocationCoordinate2D = CLLocationCoordinate2D(latitude: 35.6762, longitude: 139.6503) {
         didSet {
@@ -181,6 +183,8 @@ final class LocationController: NSObject, LocationProviding {
     /// 基準を満たさなかったが、タイムアウト時に代わりに使える最新の位置。
     @ObservationIgnored private var bestLocationFixCandidate: LocationFix?
     @ObservationIgnored private var selectedTimeZoneSelectionSource: TimeZoneSelectionSource = .confirmed
+    /// 地点名・タイムゾーンの解決（逆ジオコーディング）が進行中かどうか。再試行の重複を防ぐ。
+    @ObservationIgnored private var isResolvingLocationDetails = false
     private static let searchFailureMessage = L10n.tr("場所を検索できませんでした。通信状況を確認して、もう一度お試しください。")
 
     // MARK: - Init
@@ -190,16 +194,20 @@ final class LocationController: NSObject, LocationProviding {
         storage: LocationStorage = UserDefaultsLocationStorage(),
         searchService: LocationSearchServicing = MKLocationSearchService(),
         locationNameResolver: LocationNameResolving = ReverseGeocodingLocationNameResolver(),
-        locationRequestTimeout: Duration = .seconds(60)
+        locationRequestTimeout: Duration = .seconds(60),
+        deviceTimeZoneIdentifier: @escaping () -> String = { TimeZone.current.identifier }
     ) {
         self.storage = storage
         self.searchService = searchService
         self.locationNameResolver = locationNameResolver
         self.locationRequestTimeout = locationRequestTimeout
+        self.deviceTimeZoneIdentifier = deviceTimeZoneIdentifier
         super.init()
         restorePersistedLocation()
         locationManager.delegate = self
-        locationManager.desiredAccuracy = kCLLocationAccuracyBest
+        // 採用基準は水平精度 1 km 以内（LocationFixPolicy）で、星空指数にはそれで足りる。
+        // 最高精度を要求すると屋内で GPS の測位を待ち続け、現在地の確定が遅れる。
+        locationManager.desiredAccuracy = kCLLocationAccuracyHundredMeters
     }
 
     deinit {
@@ -296,6 +304,27 @@ final class LocationController: NSObject, LocationProviding {
 
     func refreshAuthorizationState() {
         handleAuthorizationStatusChange(locationManager.authorizationStatus)
+    }
+
+    /// 選択中のタイムゾーンが暫定値（経度や矩形からの推定で、逆ジオコーディングでは未確定）かどうか。
+    /// 暫定値は推定が外れている可能性があるため、お気に入りへ確定値として保存してはいけない。
+    var isSelectedTimeZoneProvisional: Bool {
+        selectedTimeZoneSelectionSource == .provisional
+    }
+
+    /// 地点名やタイムゾーンが未確定のまま残っていれば、逆ジオコーディングをやり直す。
+    /// 圏外で地点を選ぶと解決に失敗したままになるため、前景復帰や定期更新のたびに呼ぶ。
+    func retryPendingLocationResolutionIfNeeded() {
+        guard !isResolvingLocationDetails else { return }
+        let hasProvisionalName = Self.isProvisionalName(locationName)
+        guard isSelectedTimeZoneProvisional || hasProvisionalName else { return }
+        resolveLocationDetails(
+            for: selectedLocation,
+            fallbackName: locationName,
+            preferredTimeZoneIdentifier: isSelectedTimeZoneProvisional ? nil : selectedTimeZoneIdentifier,
+            // 利用者が選んだ名前（お気に入り・検索結果）は地名で上書きしない。
+            preservedName: hasProvisionalName ? nil : locationName
+        )
     }
 
     /// クエリを正規化して場所検索を開始します。
@@ -399,7 +428,11 @@ final class LocationController: NSObject, LocationProviding {
         )
     }
 
-    private func selectCoordinate(_ coordinate: CLLocationCoordinate2D, provisionalName: String) {
+    private func selectCoordinate(
+        _ coordinate: CLLocationCoordinate2D,
+        provisionalName: String,
+        preferredProvisionalTimeZoneIdentifier: String? = nil
+    ) {
         let exactTimeZoneIdentifier = exactTimeZoneIdentifier(for: coordinate)
         applySelection(
             SelectionRequest(
@@ -411,7 +444,8 @@ final class LocationController: NSObject, LocationProviding {
                 ),
                 preferredTimeZoneIdentifierForResolution: exactTimeZoneIdentifier,
                 provisionalTimeZoneIdentifier: exactTimeZoneIdentifier == nil
-                    ? ApproximateTimeZoneResolver.approximateIdentifier(for: coordinate)
+                    ? preferredProvisionalTimeZoneIdentifier
+                        ?? ApproximateTimeZoneResolver.approximateIdentifier(for: coordinate)
                     : nil,
                 incrementsCenterTrigger: false
             )
@@ -441,6 +475,7 @@ final class LocationController: NSObject, LocationProviding {
             // 前の選択の解決結果が後から届いて上書きしないよう取り消す。
             locationNameTask?.cancel()
             locationNameTask = nil
+            isResolvingLocationDetails = false
             return
         }
         resolveLocationDetails(
@@ -555,10 +590,13 @@ final class LocationController: NSObject, LocationProviding {
         preservedName: String? = nil
     ) {
         locationNameTask?.cancel()
+        isResolvingLocationDetails = true
         locationNameTask = Task { @MainActor [weak self] in
             guard let self else { return }
             let details = await self.locationNameResolver.resolveDetails(for: coordinate)
+            // 取り消されたときは、取り消した側（次の解決か、解決不要の選択）がフラグを引き継いでいる。
             guard !Task.isCancelled else { return }
+            self.isResolvingLocationDetails = false
             guard self.selectedLocation.isSameCoordinate(as: coordinate) else { return }
             let didChangeTimeZone = self.applyResolvedLocationDetails(
                 for: coordinate,
@@ -605,6 +643,9 @@ final class LocationController: NSObject, LocationProviding {
         ApproximateTimeZoneResolver.exactIdentifier(for: coordinate)
     }
 
+    /// 選択中のタイムゾーンを更新し、識別子が変わったかどうかを返す。
+    /// 暫定→確定のように確度だけが変わった場合は保存だけ行い、false を返す。
+    /// 計算結果は識別子で決まるため、同じ識別子で再読み込みすると表示が出た直後に読み込み中へ戻ってしまう。
     private func applySelectedTimeZone(identifier: String, source: TimeZoneSelectionSource) -> Bool {
         let didChangeIdentifier = selectedTimeZoneIdentifier != identifier
         let didChangeSource = selectedTimeZoneSelectionSource != source
@@ -614,9 +655,11 @@ final class LocationController: NSObject, LocationProviding {
             selectedTimeZoneIdentifier = identifier
         } else if didChangeSource {
             persistSelectedTimeZone()
+            // 識別子は同じでも、暫定値を保存しているお気に入りの書き換えなどが確定を待っている。
+            selectionDidChange?()
         }
 
-        return didChangeIdentifier || didChangeSource
+        return didChangeIdentifier
     }
 
     private func persistSelectedTimeZone() {
@@ -676,9 +719,41 @@ final class LocationController: NSObject, LocationProviding {
 
     private func acceptLocationFix(_ fix: LocationFix) {
         bestLocationFixCandidate = nil
-        selectCoordinate(fix.coordinate, provisionalName: L10n.tr("現在地"))
+        selectCoordinate(
+            fix.coordinate,
+            provisionalName: L10n.tr("現在地"),
+            preferredProvisionalTimeZoneIdentifier: deviceTimeZoneIdentifierIfPlausible(for: fix.coordinate)
+        )
         currentLocationCenterTrigger += 1
     }
+
+    /// 現在地の暫定タイムゾーンとして端末のタイムゾーンを返す。
+    /// 端末がいる場所なので、経度からの推定（石垣島が UTC+8、根室が UTC+10 になる）より当たる。
+    /// 端末の設定が現在地と明らかに食い違う場合（手動設定や位置の偽装）は使わない。
+    private func deviceTimeZoneIdentifierIfPlausible(for coordinate: CLLocationCoordinate2D) -> String? {
+        Self.plausibleDeviceTimeZoneIdentifier(deviceTimeZoneIdentifier(), for: coordinate, at: Date())
+    }
+
+    /// `identifier` が `coordinate` の経度と矛盾しなければそのまま返し、矛盾するか固定オフセットなら nil を返す。
+    static func plausibleDeviceTimeZoneIdentifier(
+        _ identifier: String,
+        for coordinate: CLLocationCoordinate2D,
+        at date: Date
+    ) -> String? {
+        guard let timeZone = TimeZone(identifier: identifier),
+              !ApproximateTimeZoneResolver.isProvisionalIdentifier(identifier) else { return nil }
+        let solarOffsetHours = coordinate.longitude / 15.0
+        let deviceOffsetHours = Double(timeZone.secondsFromGMT(for: date)) / 3600.0
+        // 日付変更線の近くでは UTC+13 と UTC-11 が隣り合うため、24 時間の周期で近い方の差を取る。
+        let rawGap = abs(deviceOffsetHours - solarOffsetHours).truncatingRemainder(dividingBy: 24)
+        let gap = min(rawGap, 24 - rawGap)
+        guard gap <= maximumDeviceTimeZoneSolarOffsetGapHours else { return nil }
+        return identifier
+    }
+
+    /// 端末のタイムゾーンを現在地の暫定値に使ってよい、経度から求めた地方時との差の上限（時間）。
+    /// 夏時間中のスペイン西部（約 2.6 時間）や中国西部（約 2.7 時間）を含められる幅にしている。
+    private static let maximumDeviceTimeZoneSolarOffsetGapHours = 3.5
 
 }
 

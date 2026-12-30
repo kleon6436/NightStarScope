@@ -115,6 +115,19 @@ final class AppController {
     @ObservationIgnored private var foregroundRefreshTask: Task<Void, Never>?
     /// 定期更新の待機処理（テストで差し替える）
     private let foregroundRefreshSleep: (TimeInterval) async throws -> Void
+    /// 天気の再試行と暫定指数の期限に使う待機処理（テストで差し替える）
+    private let delaySleep: (TimeInterval) async throws -> Void
+    /// 天気の取得に失敗している間、短い間隔で取り直すタスク。
+    @ObservationIgnored private var weatherRetryTask: Task<Void, Never>?
+    /// 失敗が続いている再試行の回数。間隔を段階的に延ばすために使う。
+    @ObservationIgnored private var weatherRetryAttempt = 0
+    /// 観測地変更の一括取得で、天気の到着を待っている間 true。
+    /// この間に終わった当夜の再計算は指数を作らない（天気抜きの指数を一時的に出さないため）。
+    @ObservationIgnored private var isAwaitingLocationWeather = false
+    #if os(macOS)
+    /// 日付の切り替わり・時計の変更・スリープ復帰の通知を待つタスク。
+    @ObservationIgnored private var systemTimeChangeTasks: [Task<Void, Never>] = []
+    #endif
     /// 最後に外部データを取り直した時刻と観測地。自動更新の間引きに使う。
     @ObservationIgnored private var lastExternalRefresh: (date: Date, context: SelectedLocationContext)?
     /// 天気・光害の変化をデバウンスして指数を組み直すタスク。
@@ -135,11 +148,17 @@ final class AppController {
     /// init から onStart 後に当夜の計算結果を含む ObservationState を初めて公開するまでの signpost 区間。
     @ObservationIgnored private var startupSignpostState: OSSignpostIntervalState?
     /// 観測日判定に使う夜の境界のキャッシュ。画面描画から繰り返し呼ばれても日没・日の出の探索を繰り返さない。
-    @ObservationIgnored private var observationDayBoundariesCache: (
-        coordinate: CLLocationCoordinate2D,
-        timeZoneIdentifier: String,
-        boundaries: StarMapDateLogic.ObservationDayBoundaries
-    )?
+    /// 観測地の変更では旧座標と新座標の観測日を交互に引くため、直近 2 地点分を保持する。
+    @ObservationIgnored private var observationDayBoundariesCache: [ObservationDayBoundariesCacheEntry] = []
+
+    private struct ObservationDayBoundariesCacheEntry {
+        let coordinate: CLLocationCoordinate2D
+        let timeZoneIdentifier: String
+        let boundaries: StarMapDateLogic.ObservationDayBoundaries
+    }
+
+    /// 観測日境界のキャッシュに残す地点数。
+    private static let observationDayBoundariesCacheCapacity = 2
 
     // MARK: - Startup Stage 0
 
@@ -158,6 +177,9 @@ final class AppController {
          now: @escaping () -> Date = Date.init,
          foregroundRefreshSleep: @escaping (TimeInterval) async throws -> Void = {
              try await Task.sleep(for: .seconds($0))
+         },
+         delaySleep: @escaping (TimeInterval) async throws -> Void = {
+             try await Task.sleep(for: .seconds($0))
          }) {
         let initStart = ContinuousClock.now
         startupSignpostState = PerformanceSignposts.signposter.beginInterval("AppStartupToFirstState")
@@ -166,6 +188,7 @@ final class AppController {
         self.starGazingIndexBuilder = StarGazingIndexBuilder(weatherService: self.weatherService)
         self.now = now
         self.foregroundRefreshSleep = foregroundRefreshSleep
+        self.delaySleep = delaySleep
         self.lightPollutionService = lightPollutionService ?? LightPollutionService()
         let favorites = FavoritesComposition.make(
             defaults: favoriteDefaults,
@@ -196,13 +219,18 @@ final class AppController {
         self.selectedDate = launchBoundaries.observationDate(for: launchDate)
         self.lastActiveReferenceDate = launchDate
         // onStart や画面描画での観測日判定が同じ探索を繰り返さないよう、境界をキャッシュしておく
-        self.observationDayBoundariesCache = (
-            coordinate: launchLocation,
-            timeZoneIdentifier: launchTimeZone.identifier,
-            boundaries: launchBoundaries
-        )
+        self.observationDayBoundariesCache = [
+            ObservationDayBoundariesCacheEntry(
+                coordinate: launchLocation,
+                timeZoneIdentifier: launchTimeZone.identifier,
+                boundaries: launchBoundaries
+            )
+        ]
         publishObservationState()
         setupObservers()
+        #if os(macOS)
+        observeSystemTimeChanges(notificationCenter: notificationCenter)
+        #endif
         // Stage 1 相当。星図を開く前に星カタログを先読みしてデコードを済ませる。
         Task.detached(priority: .utility) {
             _ = await StarCatalog.preloadedStars()
@@ -227,6 +255,11 @@ final class AppController {
         locationTask?.cancel()
         externalDataTask?.cancel()
         externalDataRecomputeTask?.cancel()
+        foregroundRefreshTask?.cancel()
+        weatherRetryTask?.cancel()
+        #if os(macOS)
+        systemTimeChangeTasks.forEach { $0.cancel() }
+        #endif
     }
 
     // MARK: - Startup Stage 1
@@ -276,6 +309,8 @@ final class AppController {
         )
 
         lastActiveReferenceDate = referenceDate
+        // 圏外で選んだ地点は地名とタイムゾーンが暫定のまま残るため、復帰や定期更新のたびに解決をやり直す。
+        locationController.retryPendingLocationResolutionIfNeeded()
 
         if observationDateDidChange && wasTrackingCurrentNight {
             selectedDate = activeObservationDate
@@ -318,13 +353,84 @@ final class AppController {
                 self.handleSceneDidBecomeActive(referenceDate: self.now())
             }
         }
+        // 前面に戻った時点で失敗が残っていれば、再試行を仕掛け直す。
+        scheduleWeatherRetryIfNeeded()
     }
 
     /// 前面から外れたら定期更新を止める。
     func stopForegroundRefresh() {
         foregroundRefreshTask?.cancel()
         foregroundRefreshTask = nil
+        weatherRetryTask?.cancel()
+        weatherRetryTask = nil
+        weatherRetryAttempt = 0
     }
+
+    /// 天気の取得に失敗している間の再試行間隔（秒）。失敗が続くたびに次の値へ進み、最後の値で止まる。
+    /// 根拠: 起動時に圏外だった場合、回線が戻ってから定期更新（30 分）を待たずに復旧させる。
+    ///       失敗が続く間は間隔を延ばし、WeatherKit の呼び出しと電池の消費を抑える。
+    static let weatherRetryIntervals: [TimeInterval] = [60, 120, 300]
+
+    /// 天気の取得に失敗していれば、前面にある間だけ短い間隔で取り直す予約を入れる。成功していれば予約を解く。
+    private func scheduleWeatherRetryIfNeeded() {
+        guard weatherService.errorMessage != nil else {
+            weatherRetryTask?.cancel()
+            weatherRetryTask = nil
+            weatherRetryAttempt = 0
+            return
+        }
+        // 前面にない間は再試行しない（次の前景復帰で取り直す）。
+        guard foregroundRefreshTask != nil, weatherRetryTask == nil else { return }
+        let intervals = Self.weatherRetryIntervals
+        let delay = intervals[min(weatherRetryAttempt, intervals.count - 1)]
+        weatherRetryAttempt += 1
+        // sleep を先に取り出し、待機中に自身を保持しない
+        let sleep = delaySleep
+        weatherRetryTask = Task { [weak self] in
+            do {
+                try await sleep(delay)
+            } catch {
+                return
+            }
+            guard !Task.isCancelled, let self else { return }
+            self.weatherRetryTask = nil
+            guard self.weatherService.errorMessage != nil else {
+                self.weatherRetryAttempt = 0
+                return
+            }
+            self.refreshExternalDataInBackground()
+        }
+    }
+
+    #if os(macOS)
+    /// 日付の切り替わり・時計やタイムゾーンの変更・スリープ復帰で、前景復帰と同じ更新を行う。
+    /// macOS はウィンドウを開いたままでは前景復帰が起きず、定期更新（30 分）まで「今日」の切り替えが遅れるため。
+    /// iOS は iOSRootView が significantTimeChangeNotification で同じ処理を呼ぶ。
+    private func observeSystemTimeChanges(notificationCenter: NotificationCenter) {
+        let sources: [(center: NotificationCenter, name: Notification.Name, refreshesExternalData: Bool)] = [
+            (notificationCenter, .NSCalendarDayChanged, false),
+            (notificationCenter, .NSSystemClockDidChange, false),
+            (notificationCenter, .NSSystemTimeZoneDidChange, false),
+            // スリープ中は定期更新も止まっているため、復帰時は天気も取り直す（間引きは通常どおり効く）。
+            (NSWorkspace.shared.notificationCenter, NSWorkspace.didWakeNotification, true)
+        ]
+        systemTimeChangeTasks = sources.map { source in
+            Task { [weak self] in
+                // Notification は Sendable ではないため、通知の中身は捨てて到着だけを受け取る。
+                for await _ in source.center.notifications(named: source.name).map({ _ in () }) {
+                    guard let self else { return }
+                    self.handleSystemTimeChange(refreshExternalData: source.refreshesExternalData)
+                }
+            }
+        }
+    }
+
+    private func handleSystemTimeChange(refreshExternalData: Bool) {
+        // 起動処理（onStart）より前に届いた通知では何もしない。起動時に現在時刻で初期化される。
+        guard hasStarted else { return }
+        handleSceneDidBecomeActive(refreshExternalData: refreshExternalData)
+    }
+    #endif
 
     /// 同じ観測地を `automaticRefreshInterval` 以内に取り直していれば自動更新を見送る。
     /// 直前の天気取得が失敗していれば、回線復帰後の前景復帰ですぐ取り直せるよう間引かない。
@@ -364,10 +470,11 @@ final class AppController {
         coordinate: CLLocationCoordinate2D,
         timeZone: TimeZone
     ) -> Date {
-        if let cache = observationDayBoundariesCache,
-           cache.timeZoneIdentifier == timeZone.identifier,
-           cache.coordinate.isSameCoordinate(as: coordinate),
-           ObservationTimeZone.isDate(cache.boundaries.today, inSameDayAs: referenceDate, timeZone: timeZone) {
+        if let cache = observationDayBoundariesCache.first(where: {
+            $0.timeZoneIdentifier == timeZone.identifier
+                && $0.coordinate.isSameCoordinate(as: coordinate)
+                && ObservationTimeZone.isDate($0.boundaries.today, inSameDayAs: referenceDate, timeZone: timeZone)
+        }) {
             return cache.boundaries.observationDate(for: referenceDate)
         }
         let boundaries = StarMapDateLogic.observationDayBoundaries(
@@ -375,11 +482,23 @@ final class AppController {
             location: coordinate,
             timeZone: timeZone
         )
-        observationDayBoundariesCache = (
-            coordinate: coordinate,
-            timeZoneIdentifier: timeZone.identifier,
-            boundaries: boundaries
+        // 同じ地点の古い暦日の境界は入れ替え、残りは新しい順に上限まで残す。
+        observationDayBoundariesCache.removeAll {
+            $0.timeZoneIdentifier == timeZone.identifier && $0.coordinate.isSameCoordinate(as: coordinate)
+        }
+        observationDayBoundariesCache.insert(
+            ObservationDayBoundariesCacheEntry(
+                coordinate: coordinate,
+                timeZoneIdentifier: timeZone.identifier,
+                boundaries: boundaries
+            ),
+            at: 0
         )
+        if observationDayBoundariesCache.count > Self.observationDayBoundariesCacheCapacity {
+            observationDayBoundariesCache.removeLast(
+                observationDayBoundariesCache.count - Self.observationDayBoundariesCacheCapacity
+            )
+        }
         return boundaries.observationDate(for: referenceDate)
     }
 
@@ -421,6 +540,8 @@ final class AppController {
         externalDataTask = Task { [weak self] in
             guard let self else { return }
             await self.refreshExternalData(using: context)
+            guard !Task.isCancelled else { return }
+            self.scheduleWeatherRetryIfNeeded()
         }
     }
 
@@ -458,6 +579,10 @@ final class AppController {
             }
             performObservationStateBatchUpdate {
                 nightSummary = summary
+                // 観測地変更の天気を待っている間は指数を作らず、計算中の表示を続ける。
+                // ここで作ると、天気抜き（または旧キャッシュ）の指数が天気の到着まで一時的に表示される。
+                // 天気の到着（applyLocationRefresh）か期限切れ（applyProvisionalIndexes）が指数を作る。
+                guard !isAwaitingLocationWeather else { return }
                 isCalculating = false
                 recomputeStarGazingIndex()
             }
@@ -637,6 +762,9 @@ final class AppController {
         let context = selectedLocationContext
         let timeZone = context.timeZone
         let request = prepareLocationRefreshRequest(context: context, timeZone: timeZone)
+        // 天気が届くまで、天気カードを「データなし」ではなく読み込み中として表示させる。
+        weatherService.beginLoading()
+        isAwaitingLocationWeather = true
         // 天気は通信待ちになりうるため、計算と光害（端末内で完結）を先に表示へ出す。
         async let weatherTask = locationRefreshFetcher.fetchWeather(for: request, timeZone: timeZone)
         let local = await locationRefreshFetcher.fetchLocal(for: request, timeZone: timeZone)
@@ -650,7 +778,22 @@ final class AppController {
         }
         applyLocalLocationRefresh(local, disposition: localDisposition)
 
+        // 電波の弱い場所では天気の応答に時間がかかる。期限までに届かなければ天気抜きの暫定指数を出し、
+        // 届いた時点で差し替える。
+        let sleep = delaySleep
+        let provisionalIndexTask = Task { [weak self] in
+            do {
+                try await sleep(Self.provisionalIndexDelay)
+            } catch {
+                return
+            }
+            guard !Task.isCancelled, let self else { return }
+            self.applyProvisionalIndexes(local, request: request)
+        }
+        defer { provisionalIndexTask.cancel() }
+
         let weatherResult = await weatherTask
+        provisionalIndexTask.cancel()
         guard !Task.isCancelled else { return }
         let disposition = locationRefreshDisposition(for: request)
         guard disposition != .discard else {
@@ -695,6 +838,38 @@ final class AppController {
             // 取得中に選択日が変わっていた場合、当夜分は選択日の再計算に任せる。
             if disposition == .applyAll {
                 nightSummary = local.nightSummary
+            }
+        }
+    }
+
+    /// 観測地変更後、天気を待たずに暫定の指数を出すまでの時間（秒）。
+    /// 根拠: 通常の回線では WeatherKit は 1〜2 秒で応答する。それを大きく超えたら電波が弱いとみなし、
+    ///       天気なしの指数（信頼度キャップ付き）を先に見せる。
+    static let provisionalIndexDelay: TimeInterval = 8
+
+    /// 天気が期限までに届かなかったとき、計算済みの夜と光害だけで指数を作って表示する。
+    /// 天気サービスは読み込み中のままにし、天気が届けば applyLocationRefresh が差し替える。
+    private func applyProvisionalIndexes(
+        _ local: LocalLocationRefreshResults,
+        request: LocationRefreshRequest
+    ) {
+        guard isAwaitingLocationWeather else { return }
+        let disposition = locationRefreshDisposition(for: request)
+        guard disposition != .discard else { return }
+        isAwaitingLocationWeather = false
+        let context = selectedLocationContext
+        performObservationStateBatchUpdate {
+            upcomingIndexes = makeUpcomingIndexes(
+                upcomingNights: local.upcomingNights,
+                weatherByDate: weatherService.weatherByDate,
+                bortleClass: local.lightPollutionResult.bortleClass,
+                timeZone: context.timeZone
+            )
+            isUpcomingLoading = false
+            // 当夜の計算がまだ終わっていなければ、その完了時に指数が作られる。
+            if hasCurrentNightSummaryForSelection() {
+                recomputeStarGazingIndex()
+                isCalculating = false
             }
         }
     }
@@ -749,11 +924,37 @@ final class AppController {
     /// 場所変更処理は locationUpdateID が進んだときだけ扱う。
     /// LocationController はタイムゾーンを locationUpdateID より先に更新するため、タイムゾーンの反映が先に済む。
     private func handleLocationSelectionChange() {
+        confirmProvisionalFavoriteTimeZonesIfNeeded()
         handleSelectedTimeZoneChangeIfNeeded()
         let locationUpdateID = locationController.locationUpdateID
         guard locationUpdateID != lastHandledLocationUpdateID else { return }
         lastHandledLocationUpdateID = locationUpdateID
         scheduleLocationChangeHandling()
+    }
+
+    /// 選択中の地点のタイムゾーンが確定したら、同じ地点を暫定のタイムゾーンで保存しているお気に入りを書き換える。
+    /// 暫定のまま残ると、サイドバーやダッシュボードの点数が固定オフセットで計算され続ける。
+    /// 書き換えるのは timeZoneIdentifier の値だけで、保存形式は変わらない。
+    private func confirmProvisionalFavoriteTimeZonesIfNeeded() {
+        guard !locationController.isSelectedTimeZoneProvisional else { return }
+        let coordinate = locationController.selectedLocation
+        let confirmedIdentifier = locationController.selectedTimeZone.identifier
+        guard !ApproximateTimeZoneResolver.isProvisionalIdentifier(confirmedIdentifier) else { return }
+        let favorites = favoriteStore.loadAll()
+        var didChange = false
+        let updated = favorites.map { favorite -> FavoriteLocation in
+            guard favorite.isNear(latitude: coordinate.latitude, longitude: coordinate.longitude),
+                  ApproximateTimeZoneResolver.isProvisionalIdentifier(favorite.timeZoneIdentifier)
+                    || TimeZone(identifier: favorite.timeZoneIdentifier) == nil else {
+                return favorite
+            }
+            didChange = true
+            var confirmed = favorite
+            confirmed.timeZoneIdentifier = confirmedIdentifier
+            return confirmed
+        }
+        guard didChange else { return }
+        favoriteStore.save(updated)
     }
 
     /// 天気・光害の値が変わるたびに世代を進め、デバウンス後に指数を組み直す。
@@ -814,6 +1015,7 @@ final class AppController {
     ) {
         // 古い観測地のデータは何も反映しない。読み込み中フラグは取り直す側が下ろす。
         guard disposition != .discard else { return }
+        isAwaitingLocationWeather = false
         // キャッシュから返した天気は取り直していないため、自動更新の間引きは元の取得時刻を基準にする。
         // 現在時刻で上書きすると、地点を行き来するだけで再取得が永久に見送られる。
         lastExternalRefresh = (payload.weatherResult.cachedAt ?? now(), selectedLocationContext)
@@ -844,6 +1046,7 @@ final class AppController {
                 }
             }
         }
+        scheduleWeatherRetryIfNeeded()
     }
 
     /// 観測地が変わったときの選択日を返す。

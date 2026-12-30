@@ -48,7 +48,8 @@ struct DayWeatherSummary {
         let maxPrecipitation: Double
         let minTemperature: Double
         let maxTemperature: Double
-        let maxWeatherCode: Int
+        /// 夜間で最も深刻な天気コード。WMO コードの数値は深刻度の順ではないため、順位表で比べる。
+        let mostSevereWeatherCode: Int
 
         let visibilitySum: Double
         let visibilityCount: Int
@@ -65,7 +66,8 @@ struct DayWeatherSummary {
             var maxPrecipitation = -Double.infinity
             var minTemperature = Double.infinity
             var maxTemperature = -Double.infinity
-            var maxWeatherCode = 0
+            var mostSevereWeatherCode = 0
+            var highestSeverity = DayWeatherSummary.severityRank(forWeatherCode: 0)
 
             var visibilitySum = 0.0
             var visibilityCount = 0
@@ -82,7 +84,11 @@ struct DayWeatherSummary {
                 maxPrecipitation = max(maxPrecipitation, hour.precipitationMM)
                 minTemperature = min(minTemperature, hour.temperatureCelsius)
                 maxTemperature = max(maxTemperature, hour.temperatureCelsius)
-                maxWeatherCode = max(maxWeatherCode, hour.weatherCode)
+                let severity = DayWeatherSummary.severityRank(forWeatherCode: hour.weatherCode)
+                if severity > highestSeverity {
+                    highestSeverity = severity
+                    mostSevereWeatherCode = hour.weatherCode
+                }
 
                 if let visibility = hour.visibilityMeters {
                     visibilitySum += visibility
@@ -105,7 +111,7 @@ struct DayWeatherSummary {
                 maxPrecipitation: maxPrecipitation,
                 minTemperature: minTemperature,
                 maxTemperature: maxTemperature,
-                maxWeatherCode: maxWeatherCode,
+                mostSevereWeatherCode: mostSevereWeatherCode,
                 visibilitySum: visibilitySum,
                 visibilityCount: visibilityCount,
                 maxWindGusts: maxWindGusts,
@@ -188,15 +194,42 @@ struct DayWeatherSummary {
 
     /// 夜間で最も深刻な天気コード（WMO）
     var representativeWeatherCode: Int {
-        aggregates.maxWeatherCode
+        aggregates.mostSevereWeatherCode
+    }
+
+    /// WMO 天気コードの深刻度の順位。大きいほど観測への影響が大きい。
+    /// 根拠: コードの数値は現象の分類順で、深刻度の順ではない（にわか雨 80 は大雪 75 より大きい）。
+    ///       数値の最大を代表にすると、弱いにわか雨が大雪や大雨より優先されてしまう。
+    /// 順位は「雷 > 強い降水 > 並の降水 > 弱い降水 > 霧雨 > 霧 > 雲」とし、同じ強さなら雪・みぞれを雨より上に置く。
+    static func severityRank(forWeatherCode code: Int) -> Int {
+        switch code {
+        case 0:          return 0
+        case 1:          return 1
+        case 2:          return 2
+        case 3:          return 3
+        case 45, 48:     return 10
+        case 51, 53, 55: return 20
+        case 61, 80:     return 30   // 小雨・弱いにわか雨
+        case 71, 77, 85: return 32   // 小雪・細雪・弱いにわか雪
+        case 63, 81:     return 40   // 雨・にわか雨
+        case 73:         return 42   // 雪
+        case 68:         return 45   // みぞれ・着氷性の雨
+        case 65, 82:     return 50   // 大雨・激しいにわか雨
+        case 75, 86:     return 52   // 大雪・強いにわか雪
+        case 95:         return 60   // 雷雨
+        case 96, 99:     return 62   // 雷雨（ひょう）
+        // 未定義のコードは表示上「不明」になる。採点は 45 以上を観測不可として扱うため、
+        // 45 以上は霧と降水の間、45 未満は既知の晴れ・曇りより上で霧より下に置く。
+        default:         return code >= 45 ? 15 : 5
+        }
     }
 
     var weatherIconName: String {
         let code = representativeWeatherCode
         switch code {
-        case 0:          return AppIcons.Weather.sunMaxFill
-        case 1:          return AppIcons.Weather.sunMaxFill
-        case 2:          return AppIcons.Weather.cloudSunFill
+        case 0:          return AppIcons.Weather.clearNightFill
+        case 1:          return AppIcons.Weather.clearNightFill
+        case 2:          return AppIcons.Weather.partlyCloudyNightFill
         case 3:          return AppIcons.Weather.cloudFill
         case 45, 48:     return AppIcons.Weather.cloudFogFill
         case 51, 53, 55: return AppIcons.Weather.cloudDrizzleFill

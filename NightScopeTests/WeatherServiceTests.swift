@@ -189,19 +189,118 @@ final class WeatherServiceTests: XCTestCase {
             )
         }
         // 取得時刻が最も古い場所を最後の方に入れ、辞書の順序では追い出し対象が決まらないようにする。
-        for index in 1...10 {
+        for index in 1...WeatherKitService.maxCachedLocations {
             apply(latitude: Double(index), cachedAt: base.addingTimeInterval(Double(index)))
         }
-        apply(latitude: 20, cachedAt: base.addingTimeInterval(-100))
-        apply(latitude: 30, cachedAt: base.addingTimeInterval(50))
+        apply(latitude: 60, cachedAt: base.addingTimeInterval(-100))
+        apply(latitude: 70, cachedAt: base.addingTimeInterval(50))
 
-        // 上限 10 件を超えた 2 件のうち、最も古い 20 度と、次に古い 1 度が消える。
-        service.prepareForLocationChange(latitude: 20, longitude: 135, timeZone: tz)
+        // 上限を超えた 2 件のうち、最も古い 60 度と、次に古い 1 度が消える。
+        service.prepareForLocationChange(latitude: 60, longitude: 135, timeZone: tz)
         XCTAssertTrue(service.weatherByDate.isEmpty, "取得時刻が最も古い場所が追い出されるべき")
         service.prepareForLocationChange(latitude: 1, longitude: 135, timeZone: tz)
         XCTAssertTrue(service.weatherByDate.isEmpty, "次に古い場所も追い出されるべき")
         service.prepareForLocationChange(latitude: 2, longitude: 135, timeZone: tz)
         XCTAssertFalse(service.weatherByDate.isEmpty, "新しい場所は残るべき")
+    }
+
+    // MARK: - 代表の天気コード
+
+    /// 代表コードは数値の最大ではなく深刻度で選ぶ（弱いにわか雨 80 より大雪 75 が上）。
+    func test_representativeWeatherCode_prefersSeverityOverNumericValue() {
+        let date = makeDateInTokyo(year: 2024, month: 6, day: 15)
+        func representative(_ codes: [Int]) -> Int {
+            DayWeatherSummary(date: date, nighttimeHours: codes.map { makeHourlyWeather(code: $0) })
+                .representativeWeatherCode
+        }
+
+        XCTAssertEqual(representative([75, 80]), 75)
+        XCTAssertEqual(representative([80, 65]), 65)
+        XCTAssertEqual(representative([45, 3]), 45)
+        XCTAssertEqual(representative([95, 86]), 95)
+        XCTAssertEqual(representative([0, 2, 1]), 2)
+        XCTAssertEqual(representative([]), 0)
+    }
+
+    // MARK: - 同時取得の共有
+
+    @MainActor
+    private final class LoaderProbe {
+        var callCount = 0
+        var continuations: [CheckedContinuation<Void, Never>] = []
+
+        func releaseAll() {
+            let pending = continuations
+            continuations = []
+            pending.forEach { $0.resume() }
+        }
+    }
+
+    /// 同じ地点への同時のスナップショット要求は、1 回の取得にまとめる。
+    func test_fetchWeatherSnapshot_concurrentRequestsForSameLocation_shareOneLoad() async {
+        let probe = LoaderProbe()
+        let tz = tokyoTimeZone
+        let date = makeDateInTokyo(year: 2024, month: 6, day: 15)
+        let service = WeatherKitService(loader: { latitude, longitude, timeZone, _ in
+            probe.callCount += 1
+            await withCheckedContinuation { probe.continuations.append($0) }
+            return WeatherFetchResult(
+                weatherByDate: ["2024-06-15": DayWeatherSummary(date: date, nighttimeHours: [])],
+                errorMessage: nil,
+                lastModifiedDate: nil,
+                locationKey: WeatherKitService.locationKey(latitude: latitude, longitude: longitude, timeZone: timeZone),
+                timeZoneIdentifier: timeZone.identifier
+            )
+        })
+
+        async let first = service.fetchWeatherSnapshot(latitude: 35.0, longitude: 135.0, timeZone: tz)
+        async let second = service.fetchWeatherSnapshot(latitude: 35.0, longitude: 135.0, timeZone: tz)
+        async let other = service.fetchWeatherSnapshot(latitude: 43.0, longitude: 141.0, timeZone: tz)
+
+        // 3 つの要求が取得待ちに入るまで待つ（同じ地点の 2 つは 1 回にまとまる）。
+        for _ in 0..<200 where probe.continuations.count < 2 {
+            try? await Task.sleep(nanoseconds: 5_000_000)
+        }
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertEqual(probe.callCount, 2, "同じ地点は 1 回、別の地点は別に取得する")
+
+        probe.releaseAll()
+        let results = await [first, second, other]
+        XCTAssertEqual(results[0].locationKey, results[1].locationKey)
+        XCTAssertNotEqual(results[0].locationKey, results[2].locationKey)
+        XCTAssertFalse(results[1].weatherByDate.isEmpty)
+
+        // 取得が終わった後の要求はキャッシュから返り、取得を増やさない。
+        _ = await service.fetchWeatherSnapshot(latitude: 35.0, longitude: 135.0, timeZone: tz)
+        XCTAssertEqual(probe.callCount, 2)
+    }
+
+    /// キャッシュの鮮度は注入した時計で判定する。
+    func test_fetchWeatherSnapshot_cacheExpiryFollowsInjectedClock() async {
+        final class TestClock { var now = Date(timeIntervalSince1970: 1_790_000_000) }
+        let clock = TestClock()
+        let probe = LoaderProbe()
+        let tz = tokyoTimeZone
+        let date = makeDateInTokyo(year: 2024, month: 6, day: 15)
+        let service = WeatherKitService(now: { clock.now }, loader: { latitude, longitude, timeZone, _ in
+            probe.callCount += 1
+            return WeatherFetchResult(
+                weatherByDate: ["2024-06-15": DayWeatherSummary(date: date, nighttimeHours: [])],
+                errorMessage: nil,
+                lastModifiedDate: nil,
+                locationKey: WeatherKitService.locationKey(latitude: latitude, longitude: longitude, timeZone: timeZone),
+                timeZoneIdentifier: timeZone.identifier
+            )
+        })
+
+        _ = await service.fetchWeatherSnapshot(latitude: 35.0, longitude: 135.0, timeZone: tz)
+        clock.now = clock.now.addingTimeInterval(600)
+        _ = await service.fetchWeatherSnapshot(latitude: 35.0, longitude: 135.0, timeZone: tz)
+        XCTAssertEqual(probe.callCount, 1, "TTL 内はキャッシュを使う")
+
+        clock.now = clock.now.addingTimeInterval(3_600)
+        _ = await service.fetchWeatherSnapshot(latitude: 35.0, longitude: 135.0, timeZone: tz)
+        XCTAssertEqual(probe.callCount, 2, "TTL を過ぎたら取り直す")
     }
 
     // MARK: - キャッシュの鮮度

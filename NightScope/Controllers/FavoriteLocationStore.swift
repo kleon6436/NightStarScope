@@ -1,3 +1,4 @@
+import CoreLocation
 import Foundation
 import Observation
 import os
@@ -10,8 +11,44 @@ private enum FavoriteLocationCodec {
         try JSONEncoder().encode(favorites)
     }
 
+    /// 一覧をデコードする。1 件でも形式が合わなければ失敗する。
+    /// iCloud KV から読む側が使う。他の端末（新しい版を含む）の地点を読めないまま捨てて上書きしないため。
     static func decode(_ data: Data) throws -> [FavoriteLocation] {
-        try JSONDecoder().decode([FavoriteLocation].self, from: data)
+        sanitized(try JSONDecoder().decode([FavoriteLocation].self, from: data))
+    }
+
+    /// 一覧を要素ごとにデコードし、読めない要素だけを捨てる。配列でなければ失敗する。
+    /// - Returns: 読めた地点と、捨てた要素の数。
+    static func decodeLossy(_ data: Data) throws -> (favorites: [FavoriteLocation], droppedCount: Int) {
+        let elements = try JSONDecoder().decode([LossyElement].self, from: data)
+        let decoded = elements.compactMap(\.favorite)
+        let favorites = sanitized(decoded)
+        return (favorites, elements.count - favorites.count)
+    }
+
+    /// 座標が無効な地点と、ID が重複した地点（先のものを残す）を取り除き、経度を正規化する。
+    /// 無効な座標は計算と地図にそのまま渡り、重複した ID は ID をキーにする辞書の生成で落ちるため。
+    static func sanitized(_ favorites: [FavoriteLocation]) -> [FavoriteLocation] {
+        var seenIDs: Set<UUID> = []
+        return favorites.compactMap { favorite -> FavoriteLocation? in
+            guard let coordinate = GeoStateValidator.sanitizedCoordinate(
+                CLLocationCoordinate2D(latitude: favorite.latitude, longitude: favorite.longitude)
+            ) else { return nil }
+            guard seenIDs.insert(favorite.id).inserted else { return nil }
+            var sanitized = favorite
+            sanitized.latitude = coordinate.latitude
+            sanitized.longitude = coordinate.longitude
+            return sanitized
+        }
+    }
+
+    /// デコードに失敗しても配列全体を失敗させない要素。
+    private struct LossyElement: Decodable {
+        let favorite: FavoriteLocation?
+
+        init(from decoder: Decoder) throws {
+            favorite = try? FavoriteLocation(from: decoder)
+        }
     }
 }
 
@@ -25,8 +62,9 @@ protocol FavoriteLocationStoring: AnyObject, Observable, Sendable {
     func save(_ favorites: [FavoriteLocation])
 }
 
-// UserDefaults はスレッドセーフ（Apple ドキュメント保証）なため @unchecked Sendable が安全。
-// 変更可能な内部状態への直接アクセスは持たない。
+// UserDefaults 自体はスレッドセーフ（Apple ドキュメント保証）だが、`locations` は保護していない。
+// 読み書きはすべてメインアクターから行う前提で @unchecked Sendable にしている（呼び出し側は View と
+// @MainActor の ViewModel / Controller のみ）。メインアクター以外から save しないこと。
 /// UserDefaults に保存済み地点を保持する実装。
 @Observable
 final class FavoriteLocationStore: FavoriteLocationStoring, @unchecked Sendable {
@@ -61,15 +99,45 @@ final class FavoriteLocationStore: FavoriteLocationStoring, @unchecked Sendable 
 
     /// この端末のお気に入りを UserDefaults から読み込む。
     static func loadFavorites(userDefaults: UserDefaults) -> [FavoriteLocation] {
+        let current = loadStoredFavorites(userDefaults: userDefaults)
+        return recoveringUnreadableBackup(into: current, userDefaults: userDefaults)
+    }
+
+    /// 保存データを要素ごとに読む。1 件だけ壊れていても残りは読めるようにする。
+    private static func loadStoredFavorites(userDefaults: UserDefaults) -> [FavoriteLocation] {
         guard let data = userDefaults.data(forKey: storageKey) else { return [] }
         do {
-            return try FavoriteLocationCodec.decode(data)
+            let (favorites, droppedCount) = try FavoriteLocationCodec.decodeLossy(data)
+            if droppedCount > 0 {
+                logger.error("Dropped \(droppedCount, privacy: .public) unreadable favorites while loading")
+            }
+            return favorites
         } catch {
             logger.error("Failed to decode favorites: \(error)")
             // 空の一覧として続けると、次の保存で元のデータが失われる。復旧できるよう退避しておく。
             userDefaults.set(data, forKey: unreadableBackupKey)
             return []
         }
+    }
+
+    /// 以前の起動で読めずに退避したデータを読み直し、読めた地点を一覧へ戻す。
+    /// 旧版は 1 件でも壊れていると一覧全体を退避していたため、要素ごとの読み込みなら大半を取り戻せる。
+    /// 戻した後は退避データを消す（残すと、利用者が後から消した地点が起動のたびに戻ってしまう）。
+    private static func recoveringUnreadableBackup(
+        into current: [FavoriteLocation],
+        userDefaults: UserDefaults
+    ) -> [FavoriteLocation] {
+        guard let backup = userDefaults.data(forKey: unreadableBackupKey),
+              let recovered = try? FavoriteLocationCodec.decodeLossy(backup).favorites,
+              !recovered.isEmpty else {
+            return current
+        }
+        let merged = current.unionPreservingOrder(recovered)
+        guard let data = try? FavoriteLocationCodec.encode(merged) else { return current }
+        userDefaults.set(data, forKey: storageKey)
+        userDefaults.removeObject(forKey: unreadableBackupKey)
+        logger.notice("Recovered \(merged.count - current.count, privacy: .public) favorites from the unreadable backup")
+        return merged
     }
 }
 
@@ -232,6 +300,9 @@ final class iCloudFavoriteLocationStore: @preconcurrency FavoriteLocationStoring
     private(set) var locations: [FavoriteLocation] {
         didSet { onLocationsChanged?(locations) }
     }
+    /// 一覧を iCloud へ書けていない（容量の上限を超えた）状態かどうか。設定画面の案内に使う。
+    /// 一覧が上限に収まって iCloud へ書けた時点で false に戻る。
+    private(set) var isSyncStalled = false
     /// 直前の `save` に渡した一覧（起動時は読み込んだ一覧）。永続化しない。
     /// 削除の反映の対象を「この端末で削除した地点」に限るために使う。
     @ObservationIgnored private var lastSavedSnapshot: [FavoriteLocation]
@@ -305,6 +376,7 @@ final class iCloudFavoriteLocationStore: @preconcurrency FavoriteLocationStoring
         self.lastSavedSnapshot = initialLocations
         self.tombstoneBaselineIDs = Set(initialLocations.map(\.id))
         self.isKVDataUnreadable = isKVDataUnreadable
+        self.isSyncStalled = fallbackIsNewer
         // 前回の起動までの未確認の追加と削除の記録を引き継ぐ（オフラインの編集を再起動で失わない）。
         self.pendingAddIDs = Self.loadPendingAddIDs(fallbackDefaults)
             .intersection(initialLocations.map(\.id))
@@ -449,6 +521,7 @@ final class iCloudFavoriteLocationStore: @preconcurrency FavoriteLocationStoring
             applyExternalLocations(decodedLocations(Self.readKV(kvStore), missingAs: []) ?? [])
         case .quotaViolationChange:
             iCloudLogger.warning("iCloud KVStore quota exceeded; favorites may not be synced.")
+            isSyncStalled = true
         case .serverChange, nil:
             // 削除の記録だけが届いたときも、KV の一覧に記録を当て直す。
             guard hasKey || hasLedgerKey,
@@ -618,10 +691,12 @@ final class iCloudFavoriteLocationStore: @preconcurrency FavoriteLocationStoring
             // サイズ超過時はローカル UserDefaults のみ更新し、次回起動時に KV より優先させる
             fallbackDefaults.set(data, forKey: Self.localFallbackKey)
             fallbackDefaults.set(true, forKey: Self.fallbackIsNewerKey)
+            isSyncStalled = true
         } else {
             kvStore.set(data, forKey: Self.iCloudKey)
             kvStore.synchronize()
             fallbackDefaults.removeObject(forKey: Self.fallbackIsNewerKey)
+            isSyncStalled = false
         }
     }
 

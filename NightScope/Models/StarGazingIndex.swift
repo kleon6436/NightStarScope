@@ -383,6 +383,7 @@ struct StarGazingIndex {
             let cappedTotal = applyBadWeatherCap(
                 to: rawTotal,
                 nonWeatherBase: adjustedConstellation + lightPollution,
+                hasLightPollutionData: hasLP,
                 weatherScore: weatherPts,
                 nightSummary: scoringSummary,
                 weather: scoringWeather
@@ -404,7 +405,8 @@ struct StarGazingIndex {
             // 気象データなし: 星座(0-30) + 光害(0-30) を 60点満点として換算
             let maxBase = hasLP ? 60 : 30
             let base = constellation + lightPollution
-            let scaled = min(100, Int(Double(base) / Double(maxBase) * 100.0))
+            // 光害なしの換算（上の分岐）と同じく四捨五入する。切り捨てると境界で 1 点ずれる。
+            let scaled = min(100, Int((Double(base) / Double(maxBase) * 100.0).rounded()))
             // #4: 信頼度キャップ — データ欠損時に過大評価を防止
             let confidenceCap = hasLP ? Constants.noWeatherCap : Constants.noWeatherNoLPCap
             let capped = min(scaled, confidenceCap)
@@ -682,21 +684,25 @@ struct StarGazingIndex {
     private static func applyBadWeatherCap(
         to score: Int,
         nonWeatherBase: Int,
+        hasLightPollutionData: Bool,
         weatherScore: Int,
         nightSummary: NightSummary,
         weather: DayWeatherSummary
     ) -> Int {
-        let darkWeatherHours = weatherHoursDuringDarkTime(nightSummary: nightSummary, weather: weather)
-        guard !darkWeatherHours.isEmpty else { return score }
-
-        let blockedCount = darkWeatherHours.filter { isObservationBlocked($0) }.count
-        let blockedFraction = Double(blockedCount) / Double(darkWeatherHours.count)
+        guard let blockedFraction = blockedFractionDuringDarkTime(
+            nightSummary: nightSummary,
+            weather: weather
+        ) else { return score }
 
         if blockedFraction >= Constants.blockedFractionForBadCap {
             // 全暗時間帯が観測不可 = weatherAwareRangeText も "" を返す状態
             // 気象に依存しない要素（星座+光害）を 0-badCapScore にスケールして
             // 場所・季節ごとの「本来の潜在力」を反映した値にする
-            let maxNonWeather = maxConstellationScore + maxLightPollutionScore  // 60
+            // 光害データなしの地点は星座（30 点）だけが母数になる。60 のままだと上限が半分（17 点）になり、
+            // 光害なしを 70 点満点から換算する通常時の扱いと食い違う。
+            let maxNonWeather = hasLightPollutionData
+                ? maxConstellationScore + maxLightPollutionScore  // 60
+                : maxConstellationScore                           // 30
             let scaled = Int(Double(nonWeatherBase) / Double(maxNonWeather) * Double(Constants.badCapScore))
             return min(score, scaled)
         }
@@ -708,6 +714,29 @@ struct StarGazingIndex {
         }
         return score
     }
+
+    /// 暗時間帯の予報のうち、観測不可（isObservationBlocked）の時間が占める割合。暗時間帯の予報がなければ nil。
+    static func blockedFractionDuringDarkTime(
+        nightSummary: NightSummary,
+        weather: DayWeatherSummary
+    ) -> Double? {
+        let darkWeatherHours = weatherHoursDuringDarkTime(nightSummary: nightSummary, weather: weather)
+        guard !darkWeatherHours.isEmpty else { return nil }
+        let blockedCount = darkWeatherHours.filter { isObservationBlocked($0) }.count
+        return Double(blockedCount) / Double(darkWeatherHours.count)
+    }
+
+    /// 予報の全時間のうち、観測不可の時間が占める割合。予報が空なら nil。
+    static func blockedFraction(of hours: [HourlyWeather]) -> Double? {
+        guard !hours.isEmpty else { return nil }
+        return Double(hours.filter { isObservationBlocked($0) }.count) / Double(hours.count)
+    }
+
+    /// 観測モードの補正が総合指数と同じしきい値で悪天候を判定するための公開値。
+    static var blockedFractionForBadCap: Double { Constants.blockedFractionForBadCap }
+    static var blockedFractionForPoorCap: Double { Constants.blockedFractionForPoorCap }
+    static var badWeatherCapScore: Int { Constants.badCapScore }
+    static var poorWeatherCapScore: Int { Constants.poorCapScore }
 
     private static func weatherHoursDuringDarkTime(
         nightSummary: NightSummary,

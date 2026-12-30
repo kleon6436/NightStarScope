@@ -9,7 +9,21 @@ final class LightPollutionServiceTests: XCTestCase {
 
     func test_wa2015ToBortle_veryDarkSky_returnsBortle1() {
         let service = LightPollutionService(gridData: nil)
-        XCTAssertEqual(service.wa2015ToBortle(0.001), 1.0, accuracy: 0.001)
+        // 自然夜空輝度比 0.003 未満（0.172 × 0.003 ≈ 0.0005 mcd/m²）はクラス 1。
+        XCTAssertEqual(service.wa2015ToBortle(0.0004), 1.0, accuracy: 0.001)
+    }
+
+    func test_wa2015ToBortle_betweenClass1And2_interpolatesWithoutJump() {
+        let service = LightPollutionService(gridData: nil)
+        // 比 0.01（クラス 2 の境界）の直前と直後で値が飛ばない。
+        let below = service.wa2015ToBortle(0.172 * 0.0099)
+        let above = service.wa2015ToBortle(0.172 * 0.0101)
+        XCTAssertEqual(below, above, accuracy: 0.05)
+        XCTAssertEqual(service.wa2015ToBortle(0.172 * 0.01), 2.0, accuracy: 0.01)
+        // 比 0.003〜0.01 の間はクラス 1 と 2 の間になる。
+        let middle = service.wa2015ToBortle(0.001)
+        XCTAssertGreaterThan(middle, 1.0)
+        XCTAssertLessThan(middle, 2.0)
     }
 
     func test_wa2015ToBortle_brightest_returnsBortle9() {

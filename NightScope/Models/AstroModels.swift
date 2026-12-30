@@ -182,7 +182,7 @@ struct NightSummary {
     /// - Returns:
     ///   - nil    : 天気データなし（呼び出し元で天文学的時間にフォールバック）
     ///   - ""     : 天候不良で観測不可
-    ///   - "月明かり": 天気は良好だが月が明るすぎる
+    ///   - "月明かりが強い": 天気は良好だが月が明るすぎる
     ///   - その他 : 観測可能な時間帯文字列
     func weatherAwareRangeText(
         nighttimeHours: [HourlyWeather],
@@ -201,7 +201,7 @@ struct NightSummary {
             includeMoonFilter: false
         )
         let hasWeatherClearDarkHour = weatherOnlyClearEvents.map { !$0.isEmpty } ?? false
-        return hasWeatherClearDarkHour ? L10n.tr("月明かり") : ""
+        return hasWeatherClearDarkHour ? L10n.tr("月明かりが強い") : ""
     }
 
     /// 天気フィルタを適用した暗いイベントを返す（共通ヘルパー）
@@ -465,15 +465,9 @@ struct NightSummary {
 
     /// 暗い観測時間帯の範囲文字列（例: "21:00 〜 03:30"）
     var darkRangeText: String {
-        if let eStart = eveningDarkStart, let mEnd = morningDarkEnd {
-            return DateFormatters.nightTimeRangeString(from: eStart, to: mEnd, timeZone: timeZone)
-        } else if let eStart = eveningDarkStart {
-            return L10n.format("%@ 〜 翌朝", eStart.nightTimeString(timeZone: timeZone))
-        } else if let mEnd = morningDarkEnd {
-            return L10n.format("深夜 〜 %@", mEnd.nightTimeString(timeZone: timeZone))
-        } else {
-            return ""
-        }
+        // 開始と終了は同じ暗夜イベント列から求めるため、片方だけが取れることはない。
+        guard let eStart = eveningDarkStart, let mEnd = morningDarkEnd else { return "" }
+        return DateFormatters.nightTimeRangeString(from: eStart, to: mEnd, timeZone: timeZone)
     }
 
     /// スケルトン表示用のプレースホルダー
@@ -562,22 +556,28 @@ struct PlanetNightSummary: Identifiable {
     /// 没方位の 16 方位名。夜間に没しない場合は nil
     var setDirectionName: String? { setAzimuth.map { directionName(for: $0) } }
 
+    /// 方位角を整数の度へ四捨五入する。359.7° は 0° と表示する（切り捨てると「359°」になる）。
+    static func roundedAzimuthDegrees(_ azimuth: Double) -> Int {
+        let rounded = Int(azimuth.rounded()) % 360
+        return rounded < 0 ? rounded + 360 : rounded
+    }
+
     /// 出方位の表示用文字列。夜間に出ない場合は `"—"` を返す。
     func riseAzimuthLabel() -> String {
-        guard let az = riseAzimuth, let dir = riseDirectionName else { return "—" }
-        return L10n.format("%d° %@", Int(az), dir)
+        guard let az = riseAzimuth, let dir = riseDirectionName else { return Placeholder.dash }
+        return L10n.format("%d° %@", Self.roundedAzimuthDegrees(az), dir)
     }
 
     /// 南中方位の表示用文字列。サンプルがない場合は `"—"` を返す。
     func transitAzimuthLabel() -> String {
-        guard let az = transitAzimuth, let dir = transitDirectionName else { return "—" }
-        return L10n.format("%d° %@", Int(az), dir)
+        guard let az = transitAzimuth, let dir = transitDirectionName else { return Placeholder.dash }
+        return L10n.format("%d° %@", Self.roundedAzimuthDegrees(az), dir)
     }
 
     /// 没方位の表示用文字列。夜間に没しない場合は `"—"` を返す。
     func setAzimuthLabel() -> String {
-        guard let az = setAzimuth, let dir = setDirectionName else { return "—" }
-        return L10n.format("%d° %@", Int(az), dir)
+        guard let az = setAzimuth, let dir = setDirectionName else { return Placeholder.dash }
+        return L10n.format("%d° %@", Self.roundedAzimuthDegrees(az), dir)
     }
 
     var observationDifficulty: ObservationDifficulty {

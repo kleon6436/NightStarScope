@@ -41,7 +41,10 @@ struct BortleScaleConverter {
     func bortleClass(for brightness: Double) -> Double {
         let ratio = brightness / Constants.naturalSkyBrightnessMcdPerSqm
 
+        // 0.003 未満は自然夜空と区別できない（クラス 1）。0.003〜0.01 はクラス 1→2 を補間し、
+        // 0.01 を境に 1.0 から 2.0 へ値が飛ばないようにする。
         let anchors: [(Double, Double)] = [
+            (0.003, 1.0),
             (0.01, 2.0),
             (0.03, 3.0),
             (0.10, 4.0),
@@ -52,7 +55,7 @@ struct BortleScaleConverter {
             (27.0, 9.0)
         ]
 
-        if ratio < 0.01 { return 1.0 }
+        if ratio < 0.003 { return 1.0 }
         if ratio >= 27.0 { return 9.0 }
 
         for i in 0..<(anchors.count - 1) {

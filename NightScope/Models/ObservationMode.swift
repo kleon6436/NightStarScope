@@ -19,9 +19,9 @@ enum ObservationMode: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .general: return "star.leadinghalf.filled"
         case .milkyWay: return "sparkles"
-        case .meteors: return "moon.stars"
+        case .meteors: return AppIcons.Astronomy.meteorRadiant
         case .moon: return "moon.fill"
-        case .planetary: return "globe.americas.fill"
+        case .planetary: return AppIcons.Astronomy.planet
         case .photography: return "camera"
         }
     }

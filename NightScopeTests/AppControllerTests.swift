@@ -1640,6 +1640,168 @@ final class AppControllerTests: XCTestCase {
         XCTAssertLessThanOrEqual(summaries.count, recorder.count)
         XCTAssertTrue(Set(summaries.map(\.date)).isSubset(of: Set(recorder.dates)))
     }
+
+    // MARK: - 天気の応答待ち
+
+    /// 観測地を変えて天気を待っている間は、天気サービスを読み込み中にする（「データなし」と表示させない）。
+    func test_locationChange_marksWeatherLoadingUntilSnapshotArrives() async {
+        let locationController = makeTokyoLocationController()
+        let gate = WeatherLoadGate()
+        let weatherService = WeatherKitService(loader: { latitude, longitude, timeZone, _ in
+            await gate.wait()
+            return WeatherFetchResult(
+                weatherByDate: [:],
+                errorMessage: nil,
+                lastModifiedDate: nil,
+                locationKey: WeatherKitService.locationKey(latitude: latitude, longitude: longitude, timeZone: timeZone),
+                timeZoneIdentifier: timeZone.identifier
+            )
+        })
+        let appController = AppController(
+            locationController: locationController,
+            weatherService: weatherService,
+            calculationService: RequestedDaysNightCalculationService(),
+            now: { [self] in tokyoDate(13, 21) }
+        )
+        XCTAssertFalse(weatherService.isLoading)
+
+        locationController.selectCoordinate(CLLocationCoordinate2D(latitude: 34.6937, longitude: 135.5023))
+
+        await waitUntil(timeout: 2.0) { gate.isWaiting && appController.nightSummary != nil }
+        XCTAssertTrue(weatherService.isLoading, "天気を待っている間は読み込み中")
+
+        gate.release()
+
+        await waitUntil(timeout: 2.0) { !weatherService.isLoading && !appController.isCalculating }
+    }
+
+    /// 天気が期限までに届かなければ、天気抜きの暫定指数を出して計算中の表示を終え、届いたら差し替える。
+    func test_locationChange_whenWeatherIsSlow_publishesProvisionalIndexesAfterDeadline() async {
+        let locationController = makeTokyoLocationController()
+        let weatherService = GatedWeatherService()
+        let sleeper = AppControllerForegroundRefreshTests.ManualSleeper()
+        let appController = AppController(
+            locationController: locationController,
+            weatherService: weatherService,
+            calculationService: RequestedDaysNightCalculationService(),
+            now: { [self] in tokyoDate(13, 21) },
+            delaySleep: { try await sleeper.sleep($0) }
+        )
+
+        locationController.selectCoordinate(CLLocationCoordinate2D(latitude: 34.6937, longitude: 135.5023))
+
+        await waitUntil(timeout: 2.0) {
+            weatherService.isWaiting
+                && appController.nightSummary != nil
+                && sleeper.requestedDelays == [AppController.provisionalIndexDelay]
+        }
+        XCTAssertNil(appController.starGazingIndex)
+        XCTAssertTrue(appController.isCalculating)
+
+        sleeper.resumeFirst()
+
+        await waitUntil(timeout: 2.0) { appController.starGazingIndex != nil }
+        XCTAssertEqual(appController.starGazingIndex?.hasWeatherData, false)
+        XCTAssertFalse(appController.isCalculating)
+        XCTAssertFalse(appController.isUpcomingLoading)
+        XCTAssertFalse(appController.upcomingIndexes.isEmpty)
+        XCTAssertTrue(weatherService.isWaiting, "天気はまだ届いていない")
+
+        weatherService.release()
+        try? await Task.sleep(nanoseconds: 100_000_000)
+
+        XCTAssertNotNil(appController.starGazingIndex)
+        XCTAssertFalse(appController.isCalculating)
+    }
+
+    /// 天気を待っている間に日付を変えても、再計算の完了で天気抜きの指数を一時的に出さない。
+    func test_locationChange_recalculationFinishingBeforeWeather_doesNotPublishIndex() async {
+        let locationController = makeTokyoLocationController()
+        let weatherService = GatedWeatherService()
+        let sleeper = AppControllerForegroundRefreshTests.ManualSleeper()
+        let appController = AppController(
+            locationController: locationController,
+            weatherService: weatherService,
+            calculationService: RequestedDaysNightCalculationService(),
+            now: { [self] in tokyoDate(13, 21) },
+            delaySleep: { try await sleeper.sleep($0) }
+        )
+
+        locationController.selectCoordinate(CLLocationCoordinate2D(latitude: 34.6937, longitude: 135.5023))
+        await waitUntil(timeout: 2.0) { weatherService.isWaiting && appController.nightSummary != nil }
+
+        let nextDate = tokyoDate(15, 0)
+        appController.selectedDate = nextDate
+        appController.recalculate()
+        await waitUntil(timeout: 2.0) {
+            guard let night = appController.nightSummary else { return false }
+            return ObservationTimeZone.isDate(night.date, inSameDayAs: nextDate, timeZone: TestTimeZones.tokyo)
+        }
+        try? await Task.sleep(nanoseconds: 100_000_000)
+
+        XCTAssertNil(appController.starGazingIndex, "天気が届く前に指数を出さない")
+        XCTAssertTrue(appController.isCalculating)
+
+        weatherService.release()
+
+        await waitUntil(timeout: 2.0) { appController.starGazingIndex != nil && !appController.isCalculating }
+        sleeper.cancelAll()
+    }
+
+    // MARK: - 暫定のタイムゾーンで保存したお気に入り
+
+    /// 選択中の地点のタイムゾーンが確定したら、同じ地点を暫定のタイムゾーンで保存していたお気に入りを書き換える。
+    func test_timeZoneConfirmation_rewritesProvisionalFavoriteTimeZone() async throws {
+        let suiteName = "test.appcontroller.favorites.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let honolulu = CLLocationCoordinate2D(latitude: 21.3069, longitude: -157.8583)
+        let provisional = FavoriteLocation(
+            name: "ホノルル", latitude: honolulu.latitude, longitude: honolulu.longitude,
+            timeZoneIdentifier: ApproximateTimeZoneResolver.provisionalIdentifier(for: honolulu)
+        )
+        let untouched = FavoriteLocation(
+            name: "ロンドン", latitude: 51.5074, longitude: -0.1278, timeZoneIdentifier: "Etc/GMT"
+        )
+        FavoriteLocationStore(userDefaults: defaults).save([provisional, untouched])
+
+        let storage = InMemoryLocationStorage()
+        storage.latitude = 35.6762
+        storage.longitude = 139.6503
+        storage.name = "東京"
+        storage.timeZoneIdentifier = TestTimeZones.tokyo.identifier
+        let locationController = LocationController(
+            storage: storage,
+            searchService: NoopLocationSearchService(),
+            locationNameResolver: FixedLocationNameResolver(
+                details: ResolvedLocationDetails(name: "ホノルル", timeZoneIdentifier: "Pacific/Honolulu")
+            )
+        )
+        let center = NotificationCenter()
+        let appController = AppController(
+            locationController: locationController,
+            weatherService: CountingWeatherService(),
+            calculationService: MockNightCalculationService(),
+            favoriteDefaults: defaults,
+            kvStore: FakeUbiquitousKeyValueStore(center: center),
+            notificationCenter: center
+        )
+
+        locationController.selectCoordinate(honolulu)
+        XCTAssertTrue(locationController.isSelectedTimeZoneProvisional)
+        XCTAssertEqual(
+            appController.favoriteStore.loadAll().first?.timeZoneIdentifier,
+            provisional.timeZoneIdentifier,
+            "確定するまでは書き換えない"
+        )
+
+        await waitUntil(timeout: 2.0) { !locationController.isSelectedTimeZoneProvisional }
+
+        let favorites = appController.favoriteStore.loadAll()
+        XCTAssertEqual(favorites.map(\.id), [provisional.id, untouched.id])
+        XCTAssertEqual(favorites[0].timeZoneIdentifier, "Pacific/Honolulu")
+        XCTAssertEqual(favorites[1].timeZoneIdentifier, "Etc/GMT", "離れた地点は変えない")
+    }
 }
 
 // MARK: - 前景復帰・定期更新での外部データ再取得
@@ -1652,7 +1814,7 @@ final class AppControllerForegroundRefreshTests: XCTestCase {
 
     /// 待機を外から再開できる sleep の代役。
     @MainActor
-    private final class ManualSleeper {
+    fileprivate final class ManualSleeper {
         private(set) var requestedDelays: [TimeInterval] = []
         private var continuations: [CheckedContinuation<Void, Error>] = []
 
@@ -1801,12 +1963,94 @@ final class AppControllerForegroundRefreshTests: XCTestCase {
         XCTAssertEqual(sleeper.requestedDelays.count, 2)
     }
 
+    // MARK: - 天気の取得失敗からの復旧
+
+    /// 天気の取得に失敗している間は、前面にある限り 1 分 → 2 分 → 5 分の間隔で取り直し、成功したらやめる。
+    func test_weatherFailure_retriesWithBackoffWhileForeground_andStopsOnSuccess() async {
+        let clock = Clock()
+        let weather = CountingWeatherService()
+        weather.errorMessageAfterFetch = "オフライン"
+        let foregroundSleeper = ManualSleeper()
+        let retrySleeper = ManualSleeper()
+        let appController = makeAppController(
+            weather: weather, clock: clock, sleeper: foregroundSleeper, delaySleeper: retrySleeper
+        )
+
+        appController.onStart(referenceDate: clock.now)
+        await waitUntil { weather.fetchCount == 1 }
+        appController.startForegroundRefresh()
+        await waitUntil { retrySleeper.requestedDelays == [60] }
+
+        retrySleeper.resumeFirst()
+        await waitUntil { weather.fetchCount == 2 && retrySleeper.requestedDelays == [60, 120] }
+
+        retrySleeper.resumeFirst()
+        await waitUntil { weather.fetchCount == 3 && retrySleeper.requestedDelays == [60, 120, 300] }
+
+        // 回線が戻って取得に成功すると、次の再試行は予約しない。
+        weather.errorMessageAfterFetch = nil
+        retrySleeper.resumeFirst()
+        await waitUntil { weather.fetchCount == 4 }
+        await settle()
+        XCTAssertEqual(retrySleeper.requestedDelays, [60, 120, 300])
+        XCTAssertNil(weather.errorMessage)
+
+        // 次に失敗したときは、間隔を最初からやり直す。
+        weather.errorMessageAfterFetch = "オフライン"
+        appController.refreshExternalDataInBackground()
+        await waitUntil { retrySleeper.requestedDelays == [60, 120, 300, 60] }
+
+        appController.stopForegroundRefresh()
+        foregroundSleeper.cancelAll()
+        retrySleeper.cancelAll()
+    }
+
+    /// 前面にない間は、失敗していても再試行を予約しない。
+    func test_weatherFailure_doesNotRetryWhileNotForeground() async {
+        let clock = Clock()
+        let weather = CountingWeatherService()
+        weather.errorMessageAfterFetch = "オフライン"
+        let retrySleeper = ManualSleeper()
+        let appController = makeAppController(weather: weather, clock: clock, delaySleeper: retrySleeper)
+
+        appController.onStart(referenceDate: clock.now)
+        await waitUntil { weather.fetchCount == 1 }
+        await settle()
+
+        XCTAssertTrue(retrySleeper.requestedDelays.isEmpty)
+    }
+
+    // MARK: - 日付の切り替わり（macOS）
+
+    #if os(macOS)
+    /// macOS ではウィンドウを開いたまま日付が変わるため、システムの通知で「今日」を進める。
+    func test_calendarDayChangedNotification_advancesTrackedObservationDate() async {
+        let clock = Clock()
+        let weather = CountingWeatherService()
+        let center = NotificationCenter()
+        let appController = makeAppController(weather: weather, clock: clock, notificationCenter: center)
+
+        appController.onStart(referenceDate: clock.now)
+        await waitUntil { weather.fetchCount == 1 }
+        let initialDate = appController.selectedDate
+        // 通知の購読が始まるのを待つ。
+        await settle()
+
+        clock.now = clock.now.addingTimeInterval(2 * 24 * 60 * 60)
+        center.post(name: .NSCalendarDayChanged, object: nil)
+
+        await waitUntil(timeout: 2.0) { appController.selectedDate > initialDate }
+    }
+    #endif
+
     // MARK: - Helpers
 
     private func makeAppController(
         weather: CountingWeatherService,
         clock: Clock,
-        sleeper: ManualSleeper? = nil
+        sleeper: ManualSleeper? = nil,
+        delaySleeper: ManualSleeper? = nil,
+        notificationCenter: NotificationCenter = .default
     ) -> AppController {
         let tokyo = TestTimeZones.tokyo
         let storage = AppControllerTests.InMemoryLocationStorage()
@@ -1824,10 +2068,18 @@ final class AppControllerForegroundRefreshTests: XCTestCase {
             locationController: locationController,
             weatherService: weather,
             calculationService: MockNightCalculationService(),
+            notificationCenter: notificationCenter,
             now: { clock.now },
             foregroundRefreshSleep: { delay in
                 if let sleeper {
                     try await sleeper.sleep(delay)
+                } else {
+                    try await Task.sleep(for: .seconds(delay))
+                }
+            },
+            delaySleep: { delay in
+                if let delaySleeper {
+                    try await delaySleeper.sleep(delay)
                 } else {
                     try await Task.sleep(for: .seconds(delay))
                 }
@@ -1926,6 +2178,26 @@ private final class CountingWeatherService: WeatherProviding {
     func dateKey(_ date: Date, timeZone: TimeZone) -> String { "" }
 
     func prepareForLocationChange(latitude: Double, longitude: Double, timeZone: TimeZone) {}
+}
+
+/// `release()` まで取得を待たせる門。WeatherKitService の取得処理に差し込む。
+@MainActor
+private final class WeatherLoadGate {
+    private var continuations: [CheckedContinuation<Void, Never>] = []
+    private var isReleased = false
+    var isWaiting: Bool { !continuations.isEmpty }
+
+    func wait() async {
+        guard !isReleased else { return }
+        await withCheckedContinuation { continuations.append($0) }
+    }
+
+    func release() {
+        isReleased = true
+        let pending = continuations
+        continuations = []
+        pending.forEach { $0.resume() }
+    }
 }
 
 /// `fetchWeatherSnapshot` を `release()` まで待たせる天気サービス。応答の遅い回線を再現する。

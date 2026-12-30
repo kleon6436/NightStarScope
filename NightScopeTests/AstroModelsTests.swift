@@ -77,6 +77,14 @@ final class AstroModelsTests: XCTestCase {
         )
     }
 
+    /// 方位角の表示は四捨五入し、360° に丸まる値は 0° にする。
+    func test_roundedAzimuthDegrees_roundsAndWraps() {
+        XCTAssertEqual(PlanetNightSummary.roundedAzimuthDegrees(179.6), 180)
+        XCTAssertEqual(PlanetNightSummary.roundedAzimuthDegrees(179.4), 179)
+        XCTAssertEqual(PlanetNightSummary.roundedAzimuthDegrees(359.7), 0)
+        XCTAssertEqual(PlanetNightSummary.roundedAzimuthDegrees(0.2), 0)
+    }
+
     func test_weatherAwareObservableWindow_mergesAcrossMidnight() {
         let evening = makeDate(2026, 4, 2, 23, 45)
         let morning = makeDate(2026, 4, 3, 0, 0)
@@ -119,7 +127,7 @@ final class AstroModelsTests: XCTestCase {
             makeWeatherHour(date: date, cloud: 0, precipitation: 0, weatherCode: 0)
         ]
 
-        XCTAssertEqual(summary.weatherAwareRangeText(nighttimeHours: hours), L10n.tr("月明かり"))
+        XCTAssertEqual(summary.weatherAwareRangeText(nighttimeHours: hours), L10n.tr("月明かりが強い"))
     }
 
     func test_weatherAwareRangeText_returnsEmptyWhenWeatherBad() {

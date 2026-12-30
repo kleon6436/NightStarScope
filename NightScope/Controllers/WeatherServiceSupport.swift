@@ -65,9 +65,14 @@ protocol WeatherProviding: AnyObject, Observable, Sendable {
     func isForecastOutOfRange(for date: Date, in weatherByDate: [String: DayWeatherSummary], timeZone: TimeZone) -> Bool
     func dateKey(_ date: Date, timeZone: TimeZone) -> String
     func prepareForLocationChange(latitude: Double, longitude: Double, timeZone: TimeZone)
+    /// 取得結果を `applyFetchResult` で反映するまでの間、読み込み中として表示させる。
+    /// `fetchWeatherSnapshot` は公開状態を変えないため、その結果を待つ側が呼ぶ。
+    func beginLoading()
 }
 
 
 extension WeatherProviding {
     var lastUpdated: Date? { nil }
+    /// 読み込み中の表示を持たない実装（テスト用の代役など）では何もしない。
+    func beginLoading() {}
 }

@@ -754,6 +754,137 @@ final class LocationControllerTests: XCTestCase {
         XCTAssertEqual(identifier, "America/Halifax")
     }
 
+    /// 逆ジオコーディングが使えない圏外でも、東アジアの主要な地域は固定オフセットではなく地域のタイムゾーンで計算する。
+    func test_ApproximateTimeZoneResolver_resolvesEastAsiaWithoutGeocoding() {
+        let expectations: [(String, Double, Double, String)] = [
+            ("東京", 35.6762, 139.6503, "Asia/Tokyo"),
+            ("石垣", 24.34, 124.16, "Asia/Tokyo"),
+            ("根室", 43.33, 145.58, "Asia/Tokyo"),
+            ("稚内", 45.41, 141.67, "Asia/Tokyo"),
+            ("対馬", 34.2, 129.29, "Asia/Tokyo"),
+            ("父島", 27.09, 142.19, "Asia/Tokyo"),
+            ("ソウル", 37.5665, 126.978, "Asia/Seoul"),
+            ("釜山", 35.1796, 129.0756, "Asia/Seoul"),
+            ("済州", 33.4996, 126.5312, "Asia/Seoul"),
+            ("台北", 25.033, 121.5654, "Asia/Taipei"),
+            ("上海", 31.2304, 121.4737, "Asia/Shanghai"),
+            ("北京", 39.9042, 116.4074, "Asia/Shanghai")
+        ]
+        for (name, latitude, longitude, expected) in expectations {
+            XCTAssertEqual(
+                ApproximateTimeZoneResolver.approximateIdentifier(
+                    for: CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
+                ),
+                expected,
+                name
+            )
+        }
+        // 近隣の別のタイムゾーン（ウラジオストク・平壌）は取り込まない。
+        for (latitude, longitude) in [(43.1155, 131.8855), (39.0392, 125.7625)] {
+            let identifier = ApproximateTimeZoneResolver.approximateIdentifier(
+                for: CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
+            )
+            XCTAssertTrue(ApproximateTimeZoneResolver.isProvisionalIdentifier(identifier), identifier)
+        }
+    }
+
+    /// 暫定のタイムゾーンと確定したタイムゾーンが同じ識別子なら、確定しても再読み込み（locationUpdateID の更新）を起こさない。
+    func test_LocationController_confirmingSameTimeZoneIdentifier_doesNotRecommit() async {
+        let storage = InMemoryLocationStorage()
+        let resolver = DelayedLocationNameResolver(
+            details: ResolvedLocationDetails(name: "東京", timeZoneIdentifier: "Asia/Tokyo"),
+            delayNanoseconds: 50_000_000
+        )
+        let sut = LocationController(
+            storage: storage,
+            searchService: MockLocationSearchService(result: .success([])),
+            locationNameResolver: resolver
+        )
+
+        sut.selectCoordinate(CLLocationCoordinate2D(latitude: 35.6762, longitude: 139.6503))
+        let committedUpdateID = sut.locationUpdateID
+        XCTAssertEqual(sut.selectedTimeZone.identifier, "Asia/Tokyo")
+        XCTAssertTrue(sut.isSelectedTimeZoneProvisional)
+
+        await waitUntil { !sut.isSelectedTimeZoneProvisional && sut.locationName == "東京" }
+
+        XCTAssertEqual(sut.locationUpdateID, committedUpdateID, "同じタイムゾーンの確定で取り直さない")
+        XCTAssertEqual(storage.timeZoneIdentifier, "Asia/Tokyo", "確定した値は保存する")
+    }
+
+    actor FailingThenSucceedingNameResolver: LocationNameResolving {
+        private var callCount = 0
+        let failure: ResolvedLocationDetails
+        let success: ResolvedLocationDetails
+
+        init(failure: ResolvedLocationDetails, success: ResolvedLocationDetails) {
+            self.failure = failure
+            self.success = success
+        }
+
+        func resolveDetails(for coordinate: CLLocationCoordinate2D) async -> ResolvedLocationDetails {
+            callCount += 1
+            return callCount == 1 ? failure : success
+        }
+
+        func getCallCount() -> Int { callCount }
+    }
+
+    /// 圏外で解決に失敗した地点は、後からやり直すと地名とタイムゾーンが確定する。
+    func test_LocationController_retryPendingLocationResolution_confirmsAfterEarlierFailure() async {
+        let storage = InMemoryLocationStorage()
+        let resolver = FailingThenSucceedingNameResolver(
+            failure: ResolvedLocationDetails(name: L10n.tr("現在地"), timeZoneIdentifier: nil),
+            success: ResolvedLocationDetails(name: "ホノルル", timeZoneIdentifier: "Pacific/Honolulu")
+        )
+        let sut = LocationController(
+            storage: storage,
+            searchService: MockLocationSearchService(result: .success([])),
+            locationNameResolver: resolver
+        )
+
+        sut.selectCoordinate(CLLocationCoordinate2D(latitude: 21.3069, longitude: -157.8583))
+        for _ in 0..<100 {
+            if await resolver.getCallCount() == 1 { break }
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertTrue(sut.isSelectedTimeZoneProvisional)
+        XCTAssertNil(storage.timeZoneIdentifier)
+
+        sut.retryPendingLocationResolutionIfNeeded()
+
+        await waitUntil { !sut.isSelectedTimeZoneProvisional }
+        XCTAssertEqual(sut.selectedTimeZone.identifier, "Pacific/Honolulu")
+        XCTAssertEqual(sut.locationName, "ホノルル")
+        XCTAssertEqual(storage.timeZoneIdentifier, "Pacific/Honolulu")
+
+        // 確定した後は、やり直しを呼んでも解決し直さない。
+        sut.retryPendingLocationResolutionIfNeeded()
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        let callCount = await resolver.getCallCount()
+        XCTAssertEqual(callCount, 2)
+    }
+
+    /// 現在地の暫定タイムゾーンには、経度と矛盾しなければ端末のタイムゾーンを使う（夏時間や 30 分単位の地域で 1 時間ずれないため）。
+    func test_LocationController_deviceTimeZone_isUsedOnlyWhenPlausibleForLongitude() {
+        let adelaide = CLLocationCoordinate2D(latitude: -34.9285, longitude: 138.6007)
+        // 経度から求めた固定オフセットは UTC+9 で、アデレード（UTC+9:30 / +10:30）とずれる。
+        XCTAssertEqual(ApproximateTimeZoneResolver.provisionalIdentifier(for: adelaide), "Etc/GMT-9")
+        XCTAssertEqual(
+            LocationController.plausibleDeviceTimeZoneIdentifier(
+                "Australia/Adelaide", for: adelaide, at: Date(timeIntervalSince1970: 1_790_000_000)
+            ),
+            "Australia/Adelaide"
+        )
+        // 旅行先に着いた直後など、端末のタイムゾーンが経度とかけ離れていれば使わない。
+        XCTAssertNil(
+            LocationController.plausibleDeviceTimeZoneIdentifier(
+                "America/New_York", for: adelaide, at: Date(timeIntervalSince1970: 1_790_000_000)
+            )
+        )
+    }
+
     func test_ApproximateTimeZoneResolver_usesProvisionalOffsetForAmbiguousUSBorderCoordinate() {
         let coordinate = CLLocationCoordinate2D(latitude: 34.8481, longitude: -114.6141)
 

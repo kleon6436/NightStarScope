@@ -46,12 +46,7 @@ final class ComparisonController {
         matrix = ComparisonMatrix(
             locations: locations,
             dates: dates,
-            cellsByID: Dictionary(uniqueKeysWithValues: locations.flatMap { location in
-                dates.map { date in
-                    let cell = ComparisonCell(locationID: location.id, date: date, loadState: .loading)
-                    return (cell.id, cell)
-                }
-            }),
+            cellsByID: Self.makeLoadingCells(locations: locations, dates: dates),
             columnTimeZone: columnTimeZone
         )
 
@@ -99,6 +94,17 @@ final class ComparisonController {
         }
     }
 
+    /// 全セルを読み込み中にした辞書を作る。
+    /// 他の端末や旧版が書いた一覧に同じ ID の地点が重なっていても落ちないよう、重複は先のものを残す。
+    static func makeLoadingCells(locations: [FavoriteLocation], dates: [Date]) -> [String: ComparisonCell] {
+        Dictionary(locations.flatMap { location in
+            dates.map { date in
+                let cell = ComparisonCell(locationID: location.id, date: date, loadState: .loading)
+                return (cell.id, cell)
+            }
+        }, uniquingKeysWith: { first, _ in first })
+    }
+
     /// 各地点の観測日（アプリ全体の「今日」）を列のタイムゾーンの暦日に写し、最も早いものを返す。
     private static func firstColumnDate(
         referenceDate: Date,
@@ -135,12 +141,7 @@ final class ComparisonController {
             timeZone: columnTimeZone,
             locations: locations
         )
-        var cellsByID = Dictionary(uniqueKeysWithValues: locations.flatMap { location in
-            dates.map { date in
-                let cell = ComparisonCell(locationID: location.id, date: date, loadState: .loading)
-                return (cell.id, cell)
-            }
-        })
+        var cellsByID = makeLoadingCells(locations: locations, dates: dates)
 
         guard !locations.isEmpty else {
             return ComparisonMatrix(locations: [], dates: dates, cellsByID: [:], columnTimeZone: columnTimeZone)
@@ -171,9 +172,31 @@ final class ComparisonController {
                 weatherFailedLocationIDs.insert(location.id)
             }
 
+            // 時差の大きい地点を混ぜると、先頭列は最も早い観測日にそろうため、他の地点ではすでに終わった夜になる。
+            // 終わった夜は予報が残っておらず、天気抜きの指数を「今夜」と同じ見た目で出してしまうので、指数を付けない。
+            let currentObservationDate = StarMapDateLogic.currentObservationDate(
+                for: referenceDate,
+                location: CLLocationCoordinate2D(latitude: location.latitude, longitude: location.longitude),
+                timeZone: timeZone
+            )
+
             for date in dates {
                 let cellID = ComparisonCell.makeID(locationID: location.id, date: date)
                 let localDay = ObservationTimeZone.preservingCalendarDay(date, from: columnTimeZone, to: timeZone)
+                if localDay < currentObservationDate,
+                   !ObservationTimeZone.isDate(localDay, inSameDayAs: currentObservationDate, timeZone: timeZone) {
+                    // 夜の情報は残し（暗い時間帯の表示に使える）、指数と天気だけを付けない。
+                    cellsByID[cellID] = ComparisonCell(
+                        locationID: location.id,
+                        date: date,
+                        nightSummary: nights.first(where: {
+                            ObservationTimeZone.isDate($0.date, inSameDayAs: localDay, timeZone: timeZone)
+                        }),
+                        bortleClass: bortleClass,
+                        loadState: .loaded
+                    )
+                    continue
+                }
                 // 位置ではなく、地点のタイムゾーンでの年月日が列と一致する夜を対応付ける。
                 guard let night = nights.first(where: {
                     ObservationTimeZone.isDate($0.date, inSameDayAs: localDay, timeZone: timeZone)

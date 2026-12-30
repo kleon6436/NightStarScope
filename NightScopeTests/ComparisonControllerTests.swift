@@ -154,6 +154,60 @@ final class ComparisonControllerTests: XCTestCase {
         }
     }
 
+    /// 時差の大きい地点を混ぜると、先頭列は最も早い観測日にそろう。すでにその夜が終わった地点には指数を付けない。
+    func test_computeMatrix_nightAlreadyEndedAtLocation_hasNoIndex() async throws {
+        let referenceDate = Date(timeIntervalSince1970: 1_790_000_000)
+        let east = FavoriteLocation(name: "East", latitude: 1.87, longitude: -157.4, timeZoneIdentifier: "Pacific/Kiritimati")
+        let west = FavoriteLocation(name: "West", latitude: -14.27, longitude: -170.7, timeZoneIdentifier: "Pacific/Pago_Pago")
+        let favorites = [east, west]
+        let controller = ComparisonController(
+            favoriteStore: InMemoryFavoriteStore(favorites: favorites),
+            weatherService: MockComparisonWeatherService(),
+            lightPollutionService: MockLightPollutionService(bortleByCoordinate: [:]),
+            calculationService: DailyNightCalculationService()
+        )
+        controller.dayCount = 3
+
+        let matrix = await controller.computeMatrix(referenceDate: referenceDate, locations: favorites)
+
+        func cell(_ favorite: FavoriteLocation, column: Int) throws -> ComparisonCell {
+            try XCTUnwrap(matrix.cellsByID[ComparisonCell.makeID(locationID: favorite.id, date: matrix.dates[column])])
+        }
+        // 2 地点の暦日は 1 日ずれているため、先頭列は西の地点の今夜で、東の地点では終わった夜になる。
+        let endedCell = try cell(east, column: 0)
+        XCTAssertNil(endedCell.index, "終わった夜に天気抜きの指数を出さない")
+        XCTAssertEqual(endedCell.loadState, .loaded)
+        XCTAssertNotNil(endedCell.nightSummary)
+        XCTAssertNotNil(try cell(west, column: 0).index)
+        XCTAssertNotNil(try cell(east, column: 1).index)
+        XCTAssertNotNil(try cell(west, column: 2).index)
+    }
+
+    /// 同じ ID の地点が一覧に重なっていても、行列の生成で落ちない。
+    func test_computeMatrix_duplicateFavoriteIDs_doesNotTrap() async {
+        let id = UUID()
+        let favorites = [
+            FavoriteLocation(id: id, name: "A", latitude: 35.0, longitude: 135.0, timeZoneIdentifier: "Asia/Tokyo"),
+            FavoriteLocation(id: id, name: "B", latitude: 35.0, longitude: 135.0, timeZoneIdentifier: "Asia/Tokyo")
+        ]
+        let controller = ComparisonController(
+            favoriteStore: InMemoryFavoriteStore(favorites: favorites),
+            weatherService: MockComparisonWeatherService(),
+            lightPollutionService: MockLightPollutionService(bortleByCoordinate: [:]),
+            calculationService: DailyNightCalculationService()
+        )
+        controller.dayCount = 2
+
+        let matrix = await controller.computeMatrix(
+            referenceDate: Date(timeIntervalSince1970: 1_790_000_000),
+            locations: favorites
+        )
+        await controller.refresh(referenceDate: Date(timeIntervalSince1970: 1_790_000_000))
+
+        XCTAssertEqual(matrix.cellsByID.count, 2)
+        XCTAssertEqual(controller.matrix.cellsByID.count, 2)
+    }
+
     func test_computeMatrix_recordsLocationsWhoseWeatherFetchFailed() async {
         let tokyo = TestTimeZones.tokyo
         let favorites = [

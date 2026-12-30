@@ -149,6 +149,7 @@ final class MockLocationController: LocationProviding {
     var searchFocusTrigger = 0
     var currentLocationCenterTrigger = 0
     var selectedTimeZone: TimeZone = .current
+    var isSelectedTimeZoneProvisional = false
 
     private(set) var locationUpdateID = UUID()
 

@@ -43,8 +43,10 @@ final class WeatherKitService: WeatherProviding {
     // MARK: - Cache / state
 
     @ObservationIgnored private var currentTask: Task<Void, Never>?
-    /// 保持する最大場所数
-    private let maxCachedLocations = 10
+    /// 保持する最大場所数。
+    /// サイドバーの今夜スコアとダッシュボードが同じキャッシュを使うため、お気に入りの件数より十分大きくする。
+    /// 小さいと更新のたびに追い出しと再取得を繰り返す。1 地点あたりの保持量は数十 KB。
+    static let maxCachedLocations = 50
     private let cacheTTLSeconds: TimeInterval = 3600
     @ObservationIgnored private var cacheTimestamps: [String: Date] = [:]
     @ObservationIgnored private var weatherByDateByLocation: [String: [String: DayWeatherSummary]] = [:]
@@ -60,16 +62,25 @@ final class WeatherKitService: WeatherProviding {
     /// 再取得が起きない間（mac はウィンドウを開いたまま等）も古い値を「現在」と見せないため。
     @ObservationIgnored private var currentTemperatureExpiryTask: Task<Void, Never>?
     @ObservationIgnored private var activeLocationKey: String?
+    /// 地点ごとの進行中の取得。同じ地点への同時要求（選択中の地点とお気に入りの点数など）を 1 回の通信にまとめる。
+    @ObservationIgnored private var inFlightLoads: [String: Task<WeatherFetchResult, Never>] = [:]
+    /// 予報の取得処理（テストで差し替える）。nil なら WeatherKit から取得する。
+    private let loader: WeatherLoader?
+
+    /// 予報の取得処理。引数は緯度・経度・タイムゾーンと、失敗時に返す既存の予報。
+    typealias WeatherLoader = @MainActor (Double, Double, TimeZone, [String: DayWeatherSummary]) async -> WeatherFetchResult
     @ObservationIgnored private var activeTimeZoneIdentifier = TimeZone.current.identifier
 
     // MARK: - Init
 
     init(
         now: @escaping () -> Date = { Date() },
-        sleep: @escaping (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }
+        sleep: @escaping (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) },
+        loader: WeatherLoader? = nil
     ) {
         self.now = now
         self.sleep = sleep
+        self.loader = loader
     }
 
     // MARK: - WeatherProviding: fetch
@@ -85,7 +96,7 @@ final class WeatherKitService: WeatherProviding {
         isLoading = true
         errorMessage = nil
         currentTask = Task {
-            let result = await loadWeather(context: context, fallbackWeatherByDate: fallback)
+            let result = await loadWeatherShared(context: context, fallbackWeatherByDate: fallback)
             guard !Task.isCancelled else { return }
             applyFetchResult(result)
         }
@@ -93,12 +104,12 @@ final class WeatherKitService: WeatherProviding {
     }
 
     /// 取得結果を返すスナップショット版。公開状態（weatherByDate 等）は変更せず、
-    /// 新規取得に成功した場合だけメモリ上の地点キャッシュ（1 時間 TTL・最大 10 地点）へ書き込む。
+    /// 新規取得に成功した場合だけメモリ上の地点キャッシュ（1 時間 TTL・最大 `maxCachedLocations` 地点）へ書き込む。
     func fetchWeatherSnapshot(latitude: Double, longitude: Double, timeZone: TimeZone) async -> WeatherFetchResult {
         let context = LocationContext(latitude: latitude, longitude: longitude, timeZone: timeZone)
         let locationKey = context.locationKey
         if let timestamp = cacheTimestamps[locationKey],
-           Date().timeIntervalSince(timestamp) < cacheTTLSeconds,
+           now().timeIntervalSince(timestamp) < cacheTTLSeconds,
            let cachedData = weatherByDateByLocation[locationKey],
            !cachedData.isEmpty {
             let cachedCurrent = currentByLocation[locationKey]
@@ -113,11 +124,38 @@ final class WeatherKitService: WeatherProviding {
                 cachedAt: timestamp
             )
         }
-        let result = await loadWeather(
+        let result = await loadWeatherShared(
             context: context,
             fallbackWeatherByDate: weatherByDateByLocation[locationKey] ?? [:]
         )
         storeInCache(result)
+        return result
+    }
+
+    /// 読み込み中の表示へ切り替える。スナップショットの結果を待つ側（観測地の変更）が呼ぶ。
+    func beginLoading() {
+        isLoading = true
+    }
+
+    /// 同じ地点の取得が進行中ならその結果を待ち、なければ新しく取得する。
+    /// 取得は呼び出し元のタスクから独立して走るため、待っていた側が取り消されても他の待ち手の結果は失われない。
+    private func loadWeatherShared(
+        context: LocationContext,
+        fallbackWeatherByDate: [String: DayWeatherSummary]
+    ) async -> WeatherFetchResult {
+        let locationKey = context.locationKey
+        if let inFlight = inFlightLoads[locationKey] {
+            return await inFlight.value
+        }
+        let task = Task {
+            await self.loadWeather(context: context, fallbackWeatherByDate: fallbackWeatherByDate)
+        }
+        inFlightLoads[locationKey] = task
+        let result = await task.value
+        // 待っている間に次の取得が始まっていたら、その登録は消さない。
+        if inFlightLoads[locationKey] == task {
+            inFlightLoads[locationKey] = nil
+        }
         return result
     }
 
@@ -133,7 +171,7 @@ final class WeatherKitService: WeatherProviding {
               result.cachedAt == nil,
               !result.weatherByDate.isEmpty else { return }
         weatherByDateByLocation[result.locationKey] = result.weatherByDate
-        cacheTimestamps[result.locationKey] = Date()
+        cacheTimestamps[result.locationKey] = now()
         if let celsius = result.currentTemperatureCelsius {
             currentByLocation[result.locationKey] = (celsius, result.currentObservedAt ?? now())
         }
@@ -147,7 +185,7 @@ final class WeatherKitService: WeatherProviding {
         weatherByDateByLocation[result.locationKey] = result.weatherByDate
         // キャッシュから返した結果では取得時刻を据え置く。更新すると TTL が延び続け、再取得されなくなる。
         if result.errorMessage == nil && !result.weatherByDate.isEmpty {
-            cacheTimestamps[result.locationKey] = result.cachedAt ?? Date()
+            cacheTimestamps[result.locationKey] = result.cachedAt ?? now()
         }
         // 取得失敗時は既存の値を残し、鮮度判定で古いものだけ落とす
         if let celsius = result.currentTemperatureCelsius {
@@ -216,7 +254,7 @@ final class WeatherKitService: WeatherProviding {
         TimeZone(identifier: activeTimeZoneIdentifier) ?? .current
     }
 
-    private nonisolated static func locationKey(
+    nonisolated static func locationKey(
         latitude: Double,
         longitude: Double,
         timeZone: TimeZone
@@ -243,12 +281,12 @@ final class WeatherKitService: WeatherProviding {
     }
 
     private func evictCacheIfNeeded() {
-        guard weatherByDateByLocation.count > maxCachedLocations else { return }
+        guard weatherByDateByLocation.count > Self.maxCachedLocations else { return }
         // 取得時刻の古い順に追い出す。取得時刻がない（失敗のみ等）場所は最も古い扱いにする。
         let keysToEvict = weatherByDateByLocation.keys
             .filter { $0 != activeLocationKey }
             .sorted { (cacheTimestamps[$0] ?? .distantPast) < (cacheTimestamps[$1] ?? .distantPast) }
-        for key in keysToEvict.prefix(weatherByDateByLocation.count - maxCachedLocations) {
+        for key in keysToEvict.prefix(weatherByDateByLocation.count - Self.maxCachedLocations) {
             weatherByDateByLocation.removeValue(forKey: key)
             cacheTimestamps.removeValue(forKey: key)
             currentByLocation.removeValue(forKey: key)
@@ -290,13 +328,16 @@ final class WeatherKitService: WeatherProviding {
         context: LocationContext,
         fallbackWeatherByDate: [String: DayWeatherSummary]
     ) async -> WeatherFetchResult {
+        if let loader {
+            return await loader(context.latitude, context.longitude, context.timeZone, fallbackWeatherByDate)
+        }
         do {
             let clLocation = CLLocation(latitude: context.latitude, longitude: context.longitude)
 
             // WeatherKit.WeatherService は module 名を明示して参照する
             // .hourly だけでは 24 時間しか取得できないため、開始日と終了日を明示して
             // upcomingNightCount+1 日分（夜間が翌日にまたがる余裕を含む）を要求する
-            let requestTime = Date()
+            let requestTime = now()
             let forecastEndDate = Calendar.current.date(
                 byAdding: .day,
                 value: ForecastConfiguration.upcomingNightCount + 1,

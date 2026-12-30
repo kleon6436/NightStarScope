@@ -368,6 +368,26 @@ enum ApproximateTimeZoneResolver {
         TimeZoneHeuristic(latitudeRange: 30.5...37, longitudeRange: 69.9...74.6, identifier: "Asia/Karachi"),
         TimeZoneHeuristic(latitudeRange: 25...39.8, longitudeRange: 44...63.3, identifier: "Asia/Tehran"),
         TimeZoneHeuristic(latitudeRange: 5...38, longitudeRange: 67...92, identifier: "Asia/Kolkata"),
+        // 東アジア（夏時間なし。逆ジオコーディングが使えない圏外でも正しい暦日と時刻で計算するため）
+        // 日本（対馬・五島は韓国の矩形より先に評価）
+        TimeZoneHeuristic(latitudeRange: 24...27.9, longitudeRange: 122.9...131.4, identifier: "Asia/Tokyo"),
+        TimeZoneHeuristic(latitudeRange: 27.9...31.5, longitudeRange: 128.3...131.5, identifier: "Asia/Tokyo"),
+        TimeZoneHeuristic(latitudeRange: 31...34, longitudeRange: 128.3...132.2, identifier: "Asia/Tokyo"),
+        TimeZoneHeuristic(latitudeRange: 34...34.75, longitudeRange: 129.1...129.6, identifier: "Asia/Tokyo"),
+        TimeZoneHeuristic(latitudeRange: 30.9...36.5, longitudeRange: 129.7...141.2, identifier: "Asia/Tokyo"),
+        TimeZoneHeuristic(latitudeRange: 36.5...41.6, longitudeRange: 136...142.2, identifier: "Asia/Tokyo"),
+        TimeZoneHeuristic(latitudeRange: 41.3...43.45, longitudeRange: 139.3...145.85, identifier: "Asia/Tokyo"),
+        TimeZoneHeuristic(latitudeRange: 43.45...45.6, longitudeRange: 139.3...145.37, identifier: "Asia/Tokyo"),
+        TimeZoneHeuristic(latitudeRange: 24...28, longitudeRange: 141...142.5, identifier: "Asia/Tokyo"),
+        // 韓国（軍事境界線より北は含めない）
+        TimeZoneHeuristic(latitudeRange: 33...37.7, longitudeRange: 125.9...129.6, identifier: "Asia/Seoul"),
+        TimeZoneHeuristic(latitudeRange: 37.7...38.3, longitudeRange: 126.7...128.5, identifier: "Asia/Seoul"),
+        TimeZoneHeuristic(latitudeRange: 37.4...37.6, longitudeRange: 130.75...131, identifier: "Asia/Seoul"),
+        // 台湾（中国の矩形より先に評価）
+        TimeZoneHeuristic(latitudeRange: 21.8...25.4, longitudeRange: 119.9...122.1, identifier: "Asia/Taipei"),
+        // 中国東部（全土 UTC+8。国境付近と西部は含めない）
+        TimeZoneHeuristic(latitudeRange: 23.5...41, longitudeRange: 105.5...122.4, identifier: "Asia/Shanghai"),
+        TimeZoneHeuristic(latitudeRange: 21.9...23.5, longitudeRange: 108.1...117.5, identifier: "Asia/Shanghai"),
         // 北米
         TimeZoneHeuristic(latitudeRange: 46...53, longitudeRange: -60.5 ... -52, identifier: "America/St_Johns"),
         TimeZoneHeuristic(latitudeRange: 43...49.5, longitudeRange: -66.5 ... -56, identifier: "America/Halifax"),
