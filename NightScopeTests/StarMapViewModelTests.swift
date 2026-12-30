@@ -533,7 +533,8 @@ final class StarMapViewModelTests: XCTestCase {
             )
         )
         XCTAssertEqual(northDownward.azimuth, 0, accuracy: 0.001)
-        XCTAssertEqual(northDownward.altitude, -10, accuracy: 0.001)
+        // 下向きも実際の向きどおりに扱う（-10° で頭打ちにしない）。
+        XCTAssertEqual(northDownward.altitude, -30, accuracy: 0.001)
     }
 
     func test_StarMapMotionPose_make_tracksScreenRollInPortrait() {
@@ -2116,17 +2117,22 @@ final class StarMapViewModelTests: XCTestCase {
         XCTAssertEqual(path.boundingRect.midY, 20, accuracy: 1e-9)
     }
 
-    func test_StarMapStarStyle_coreOpacity_matchesOriginalFormula() {
-        // 夜・高仰角・月なし: 等級による明るさだけ
+    func test_StarMapStarStyle_coreOpacity_dependsOnMagnitudeExtinctionAndDaylight() {
+        // 夜・高仰角・月なし: 等級による明るさだけ（2 等より暗い星は 1 等級ごとに 0.16 淡くなる）
         XCTAssertEqual(
             StarMapStarStyle.coreOpacity(magnitude: 5, isDark: true, altitude: 45, moonBrightness: 0),
-            0.6,
+            0.52,
+            accuracy: 1e-12
+        )
+        XCTAssertEqual(
+            StarMapStarStyle.coreOpacity(magnitude: 0, isDark: true, altitude: 45, moonBrightness: 0),
+            1,
             accuracy: 1e-12
         )
         // 昼間・低仰角では大気消光がかかる
         XCTAssertEqual(
             StarMapStarStyle.coreOpacity(magnitude: 2, isDark: false, altitude: 7.5, moonBrightness: 0),
-            0.2 * 0.76 * 0.5,
+            0.2 * 0.5,
             accuracy: 1e-12
         )
         XCTAssertEqual(
@@ -2706,5 +2712,335 @@ final class StarMapViewModelTests: XCTestCase {
                 candidates: candidates(offset: farOffset + 5), canvasSize: size, reservedBottomInset: 0
             )
         )
+    }
+
+    // MARK: - 星の見え方
+
+    func test_StarMapStarStyle_radius_makesBrightStarsStandOut() {
+        let sirius = StarMapStarStyle.radius(magnitude: -1.46)
+        let secondMagnitude = StarMapStarStyle.radius(magnitude: 2)
+        let faint = StarMapStarStyle.radius(magnitude: 6.5)
+        XCTAssertGreaterThan(sirius, secondMagnitude * 2.5)
+        XCTAssertGreaterThan(secondMagnitude, faint)
+        XCTAssertLessThan(faint, 1)
+        XCTAssertGreaterThan(faint, 0.5)
+    }
+
+    func test_StarMapStarStyle_coreOpacity_fallsMonotonicallyWithMagnitude() {
+        var previous = Double.infinity
+        for magnitude in stride(from: -1.0, through: 7.5, by: 0.5) {
+            let opacity = StarMapStarStyle.coreOpacity(
+                magnitude: magnitude, isDark: true, altitude: 60, moonBrightness: 0
+            )
+            XCTAssertLessThanOrEqual(opacity, previous)
+            XCTAssertGreaterThan(opacity, 0)
+            previous = opacity
+        }
+        XCTAssertEqual(previous, 0.16, accuracy: 1e-12)
+    }
+
+    func test_StarMapStarStyle_twilightLimitingMagnitude_deepensAsSunSets() {
+        XCTAssertEqual(StarMapStarStyle.twilightLimitingMagnitude(sunAltitude: 5), 2.5)
+        XCTAssertEqual(StarMapStarStyle.twilightLimitingMagnitude(sunAltitude: -6), 4.5, accuracy: 1e-9)
+        XCTAssertEqual(StarMapStarStyle.twilightLimitingMagnitude(sunAltitude: -9), 5.5, accuracy: 1e-9)
+        XCTAssertEqual(StarMapStarStyle.twilightLimitingMagnitude(sunAltitude: -18), .infinity)
+        XCTAssertEqual(StarMapStarStyle.twilightLimitingMagnitude(sunAltitude: -40), .infinity)
+    }
+
+    func test_StarMapStarStyle_coreOpacity_hidesFaintStarsInTwilight() {
+        let limit = StarMapStarStyle.twilightLimitingMagnitude(sunAltitude: -6)
+        XCTAssertEqual(
+            StarMapStarStyle.coreOpacity(
+                magnitude: 5, isDark: true, altitude: 60, moonBrightness: 0, twilightLimitingMagnitude: limit
+            ),
+            0
+        )
+        // 限界より十分明るい星は薄明の影響を受けない。
+        XCTAssertEqual(
+            StarMapStarStyle.coreOpacity(
+                magnitude: 1, isDark: true, altitude: 60, moonBrightness: 0, twilightLimitingMagnitude: limit
+            ),
+            StarMapStarStyle.coreOpacity(magnitude: 1, isDark: true, altitude: 60, moonBrightness: 0),
+            accuracy: 1e-12
+        )
+    }
+
+    func test_StarMapStarStyle_limitingMagnitude_getsShallowerAtWideFieldOfView() {
+        XCTAssertEqual(StarMapStarStyle.limitingMagnitude(fov: StarMapLayout.minFOV), 7.5)
+        XCTAssertEqual(StarMapStarStyle.limitingMagnitude(fov: StarMapLayout.defaultFOV), 7.5)
+        XCTAssertEqual(StarMapStarStyle.limitingMagnitude(fov: StarMapLayout.maxFOV), 6.0, accuracy: 1e-9)
+    }
+
+    // MARK: - 天の川の帯
+
+    func test_MilkyWayBandPoint_defaultEdges_areOffsetInAltitude() {
+        let point = MilkyWayBandPoint(az: 90, alt: 30, halfH: 10, li: 0)
+        XCTAssertEqual(point.center.z, sin(30 * Double.pi / 180), accuracy: 1e-12)
+        XCTAssertEqual(point.upper.z, sin(40 * Double.pi / 180), accuracy: 1e-12)
+        XCTAssertEqual(point.lower.z, sin(20 * Double.pi / 180), accuracy: 1e-12)
+    }
+
+    func test_MilkyWayBandPoint_edge_scalesWidthAroundCenter() {
+        let upper = MilkyWayBandPoint.direction(altitude: 30, azimuth: 100)
+        let lower = MilkyWayBandPoint.direction(altitude: 30, azimuth: 80)
+        // 帯が地平線に対して立っている（端が同じ高度で方位だけ違う）場合。
+        let point = MilkyWayBandPoint(az: 90, alt: 30, halfH: 3, li: 0, upper: upper, lower: lower)
+
+        let full = point.edge(point.upper, widthScale: 1)
+        XCTAssertEqual(full.x, upper.x, accuracy: 1e-12)
+        XCTAssertEqual(full.y, upper.y, accuracy: 1e-12)
+        XCTAssertEqual(full.z, upper.z, accuracy: 1e-12)
+
+        let half = point.edge(point.upper, widthScale: 0.5)
+        XCTAssertEqual(half.x * half.x + half.y * half.y + half.z * half.z, 1, accuracy: 1e-12)
+        func angle(_ a: MilkyWayBandPoint.Direction, _ b: MilkyWayBandPoint.Direction) -> Double {
+            acos(max(-1, min(1, a.x * b.x + a.y * b.y + a.z * b.z)))
+        }
+        // 半分の幅でも帯は潰れず、中心と端のほぼ中間に来る。
+        XCTAssertEqual(angle(point.center, half), angle(point.center, upper) / 2, accuracy: 1e-3)
+    }
+
+    func test_computeMilkyWayBandPoints_edgesKeepGalacticLatitudeWidth() throws {
+        let points = try makeTokyoEveningSnapshot().milkyWayBandPoints
+        XCTAssertFalse(points.isEmpty)
+        for point in points {
+            let cosine = point.upper.x * point.lower.x + point.upper.y * point.lower.y + point.upper.z * point.lower.z
+            let widthDegrees = acos(max(-1, min(1, cosine))) * 180 / .pi
+            // 端は銀緯 ±幅の点なので、帯の向きによらず幅（角距離）が保たれる。
+            XCTAssertGreaterThan(widthDegrees, 5)
+        }
+    }
+
+    // MARK: - 星座線の切り詰め
+
+    func test_GnomonicProjectionMath_clippedToNearPlane_keepsVisiblePart() throws {
+        let forward = (x: 0.0, y: 1.0, z: 0.0)
+        let front = (x: 0.0, y: 1.0, z: 0.0)
+        let behind = (x: 1.0, y: -0.5, z: 0.0)
+
+        let whole = try XCTUnwrap(
+            GnomonicProjectionMath.clippedToNearPlane(start: front, end: front, forward: forward)
+        )
+        XCTAssertEqual(whole.end.y, 1)
+
+        let clipped = try XCTUnwrap(
+            GnomonicProjectionMath.clippedToNearPlane(start: front, end: behind, forward: forward)
+        )
+        XCTAssertEqual(clipped.start.y, 1)
+        XCTAssertGreaterThan(clipped.end.y, GnomonicProjectionMath.minimumProjectableDot)
+        XCTAssertLessThan(clipped.end.y, 0.11)
+
+        let reversed = try XCTUnwrap(
+            GnomonicProjectionMath.clippedToNearPlane(start: behind, end: front, forward: forward)
+        )
+        XCTAssertEqual(reversed.start.x, clipped.end.x, accuracy: 1e-12)
+
+        XCTAssertNil(GnomonicProjectionMath.clippedToNearPlane(start: behind, end: behind, forward: forward))
+    }
+
+    // MARK: - ラベル配置
+
+    func test_optimizedPlacements_dropsLabelsWhoseAnchorIsOffCanvas() {
+        let placements = ConstellationLabelLayoutEngine.optimizedPlacements(
+            candidates: [
+                ConstellationLabelCandidate(name: "画面内", anchor: CGPoint(x: 200, y: 150), priority: 10),
+                ConstellationLabelCandidate(name: "左の外", anchor: CGPoint(x: -300, y: 150), priority: 90),
+                ConstellationLabelCandidate(name: "下の外", anchor: CGPoint(x: 200, y: 900), priority: 80)
+            ],
+            canvasSize: CGSize(width: 400, height: 300)
+        )
+        XCTAssertEqual(placements.map(\.name), ["画面内"])
+    }
+
+    func test_optimizedPlacements_avoidsOccupiedRectsAndTopInset() throws {
+        let anchor = CGPoint(x: 200, y: 150)
+        let size = CGSize(width: 400, height: 300)
+        let free = try XCTUnwrap(
+            ConstellationLabelLayoutEngine.optimizedPlacements(
+                candidates: [ConstellationLabelCandidate(name: "オリオン座", anchor: anchor, priority: 1)],
+                canvasSize: size
+            ).first
+        )
+        let occupied = free.bounds
+        let moved = ConstellationLabelLayoutEngine.optimizedPlacements(
+            candidates: [ConstellationLabelCandidate(name: "オリオン座", anchor: anchor, priority: 1)],
+            canvasSize: size,
+            occupiedRects: [occupied]
+        )
+        for placement in moved {
+            XCTAssertFalse(placement.bounds.intersects(occupied))
+        }
+
+        let belowHeader = ConstellationLabelLayoutEngine.optimizedPlacements(
+            candidates: [ConstellationLabelCandidate(name: "オリオン座", anchor: CGPoint(x: 200, y: 110), priority: 1)],
+            canvasSize: size,
+            reservedTopInset: 100
+        )
+        for placement in belowHeader {
+            XCTAssertGreaterThanOrEqual(placement.bounds.minY, 100)
+        }
+        // ヘッダーの領域にある星座には名前を付けない。
+        XCTAssertTrue(
+            ConstellationLabelLayoutEngine.optimizedPlacements(
+                candidates: [ConstellationLabelCandidate(name: "オリオン座", anchor: CGPoint(x: 200, y: 20), priority: 1)],
+                canvasSize: size,
+                reservedTopInset: 100
+            ).isEmpty
+        )
+    }
+
+    func test_sideLabelPlacement_flipsLeftOrSkipsNearEdges() throws {
+        let canvas = CGSize(width: 300, height: 200)
+        let label = CGSize(width: 80, height: 14)
+
+        let right = try XCTUnwrap(
+            StarMapCanvasView.sideLabelPlacement(
+                for: CGPoint(x: 100, y: 100), objectRadius: 10, labelSize: label, canvasSize: canvas
+            )
+        )
+        XCTAssertGreaterThan(right.bounds.minX, 100)
+
+        let flipped = try XCTUnwrap(
+            StarMapCanvasView.sideLabelPlacement(
+                for: CGPoint(x: 280, y: 100), objectRadius: 10, labelSize: label, canvasSize: canvas
+            )
+        )
+        XCTAssertLessThan(flipped.bounds.maxX, 280)
+        XCTAssertGreaterThanOrEqual(flipped.bounds.minX, 0)
+
+        // 天体が画面の左外にあると、名前の後半だけが見切れて出ていた。
+        XCTAssertNil(
+            StarMapCanvasView.sideLabelPlacement(
+                for: CGPoint(x: -40, y: 100), objectRadius: 17, labelSize: label, canvasSize: canvas
+            )
+        )
+        XCTAssertNil(
+            StarMapCanvasView.sideLabelPlacement(
+                for: CGPoint(x: 100, y: 198), objectRadius: 10, labelSize: label, canvasSize: canvas
+            )
+        )
+    }
+
+    // MARK: - 選択
+
+    func test_StarMapSpatialIndex_nearest_prefersBrighterStarOverSlightlyCloserFaintStar() throws {
+        func position(index: Int, magnitude: Double, azimuth: Double) -> StarPosition {
+            StarPosition(
+                catalogIndex: index,
+                star: Star(name: "", ra: 0, dec: 0, magnitude: magnitude, colorIndex: nil),
+                altitude: 45,
+                azimuth: azimuth,
+                precomputedColor: .white,
+                colorBucket: 0
+            )
+        }
+        // 方位角（度）をそのまま x 座標（pt）として投影する。
+        let index = StarMapSpatialIndex(
+            stars: [position(index: 0, magnitude: 0.5, azimuth: 108), position(index: 1, magnitude: 6, azimuth: 96)],
+            projection: { _, azimuthRadians in CGPoint(x: azimuthRadians * 180 / .pi, y: 100) },
+            canvasSize: CGSize(width: 300, height: 200),
+            maxMagnitude: .infinity,
+            minAltitude: 0
+        )
+        // 暗い星のほうが 4pt 近いが、明るい星を選ぶ。
+        let nearest = try XCTUnwrap(index.nearest(to: CGPoint(x: 100, y: 100), threshold: 22))
+        XCTAssertEqual(nearest.catalogIndex, 0)
+        // 暗い星しか近くに無ければ暗い星を選べる。
+        let faint = try XCTUnwrap(index.nearest(to: CGPoint(x: 90, y: 100), threshold: 12))
+        XCTAssertEqual(faint.catalogIndex, 1)
+    }
+
+    func test_StarField_selectableStarPositions_includeNamedAndNakedEyeStars() async throws {
+        let base = try makeTokyoEveningSnapshot()
+        let viewModel = await makeSelectionViewModel(box: SnapshotBox(makeSnapshot(from: base, planets: [])))
+        let limit = StarMapComputation.selectableUnnamedStarMagnitudeLimit
+        let selectable = viewModel.starField.selectableStarPositions()
+
+        XCTAssertFalse(selectable.isEmpty)
+        for position in selectable {
+            XCTAssertTrue(!position.star.name.isEmpty || position.star.magnitude <= limit)
+        }
+        XCTAssertGreaterThan(
+            selectable.count,
+            viewModel.starField.starPositions(maxMagnitude: 2.5).count
+        )
+    }
+
+    func test_object_forStar_includesEquatorialCoordinatesAsDetail() async throws {
+        let base = try makeTokyoEveningSnapshot()
+        let viewModel = await makeSelectionViewModel(box: SnapshotBox(makeSnapshot(from: base, planets: [])))
+        let position = try XCTUnwrap(viewModel.starField.selectableStarPositions().first)
+        viewModel.select(.star(catalogIndex: position.catalogIndex))
+        let detail = try XCTUnwrap(viewModel.selectedObject?.detail)
+        XCTAssertEqual(detail, L10n.format("赤経 %.2f°  赤緯 %.2f°", position.star.ra, position.star.dec))
+    }
+
+    // MARK: - 慣性・ジャイロ
+
+    func test_dragInertiaTranslation_ignoresSmallAndCapsLargeFlicks() throws {
+        XCTAssertNil(StarMapCanvasView.dragInertiaTranslation(remaining: CGSize(width: 5, height: 5)))
+
+        let capped = try XCTUnwrap(
+            StarMapCanvasView.dragInertiaTranslation(remaining: CGSize(width: 3000, height: 4000))
+        )
+        XCTAssertEqual(hypot(capped.width, capped.height), StarMapLayout.dragInertiaMaximumDistance, accuracy: 1e-9)
+        XCTAssertEqual(capped.width / capped.height, 0.75, accuracy: 1e-9)
+
+        XCTAssertEqual(StarMapCanvasView.dragInertiaProgress(0), 0)
+        XCTAssertEqual(StarMapCanvasView.dragInertiaProgress(1), 1)
+        XCTAssertEqual(StarMapCanvasView.dragInertiaProgress(2), 1)
+        XCTAssertGreaterThan(StarMapCanvasView.dragInertiaProgress(0.5), 0.5)
+    }
+
+    func test_StarMapMotionVectors_headingAzimuth_staysStableWhenDeviceLiesFlat() {
+        // 視線が東の水平方向: 視線の方位と同じ。
+        let level = StarMapMotionVectors(forward: (east: 1, north: 0, up: 0), screenUp: (east: 0, north: 0, up: 1))
+        XCTAssertEqual(level.headingAzimuth, 90, accuracy: 1e-9)
+
+        // 端末を水平に置き（視線は真下）、上端を東へ向ける。
+        let flat = StarMapMotionVectors(forward: (east: 0, north: 0, up: -1), screenUp: (east: 1, north: 0, up: 0))
+        XCTAssertEqual(flat.headingAzimuth, 90, accuracy: 1e-9)
+
+        // 東を向いたまま真上を見上げると、画面の上方向は西を向く。
+        let overhead = StarMapMotionVectors(forward: (east: 0, north: 0, up: 1), screenUp: (east: -1, north: 0, up: 0))
+        XCTAssertEqual(overhead.headingAzimuth, 90, accuracy: 1e-9)
+
+        // 途中の仰角でも同じ方位を返す。
+        let tilted = StarMapMotionVectors(
+            forward: (east: cos(Double.pi / 3), north: 0, up: -sin(Double.pi / 3)),
+            screenUp: (east: sin(Double.pi / 3), north: 0, up: cos(Double.pi / 3))
+        )
+        XCTAssertEqual(tilted.headingAzimuth, 90, accuracy: 1e-9)
+    }
+
+    func test_StarMapMotionVectors_smoothedDeclination_approachesTargetGradually() {
+        XCTAssertEqual(StarMapMotionVectors.smoothedDeclination(previous: nil, target: 353), -7, accuracy: 1e-9)
+        XCTAssertEqual(StarMapMotionVectors.smoothedDeclination(previous: -7, target: -6), -6.9, accuracy: 1e-9)
+        // 360° をまたぐ差も最短の向きで近づける。
+        XCTAssertEqual(StarMapMotionVectors.smoothedDeclination(previous: 179, target: -179), 179.2, accuracy: 1e-9)
+    }
+
+    // MARK: - 時刻スライダー
+
+    func test_timeSliderRange_isNeverEmpty() async throws {
+        let base = try makeTokyoEveningSnapshot()
+        let viewModel = await makeSelectionViewModel(box: SnapshotBox(makeSnapshot(from: base, planets: [])))
+        XCTAssertLessThan(viewModel.timeSliderRange.lowerBound, viewModel.timeSliderRange.upperBound)
+        XCTAssertEqual(viewModel.isTimeSliderAvailable, viewModel.timeSliderMaximumMinutes > 0)
+    }
+
+    // MARK: - ヒートバー
+
+    func test_ObservationHeatBar_conditionStateText_describesThinMoonAsNegligible() {
+        XCTAssertEqual(
+            ObservationHeatBarView.conditionStateText(moonAltitude: 30, moonPhase: 0.02, sunAltitude: -30),
+            L10n.tr("月明かりの影響はほぼありません")
+        )
+    }
+
+    func test_ObservationHeatBar_legendItems_haveDistinctShortLabels() {
+        let items = ObservationHeatBarView.legendItems
+        XCTAssertEqual(items.count, 4)
+        XCTAssertEqual(Set(items.map(\.shortLabel)).count, 4)
     }
 }

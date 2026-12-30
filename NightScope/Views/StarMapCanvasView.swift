@@ -93,9 +93,8 @@ struct StarMapCanvasView: View {
     /// シンチレーションの位相を固定する（描画結果を再現可能にするスナップショット用）。
     var scintillationTimeOverride: Double? = nil
 
-    /// クリック/タップで恒星を選択したときに呼ばれるコールバック (macOS で使用)。
-    /// 惑星・月などを含む選択状態は `viewModel.selectedObject` で読める。
-    var onStarSelected: ((StarPosition) -> Void)? = nil
+    /// 上端からこの高さまでは星座名を置かない（iOS のヘッダーが重なる領域）。
+    var labelTopInset: CGFloat = 0
 
     // ドラッグ中の一時オフセット (ピクセル単位, 横・縦)
     @GestureState private var gestureDragOffset: CGSize = .zero
@@ -105,8 +104,15 @@ struct StarMapCanvasView: View {
     /// ピンチが始まったら、同時に進んでいるドラッグの移動量を捨てる（ズーム中に空が流れないようにする）。
     @State private var isDragSuppressedByPinch = false
 
+    /// ドラッグを離したあとの慣性で視点を動かすタスク。次の操作が始まったら止める。
+    @State private var inertiaTask: Task<Void, Never>?
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var isVoiceOverEnabled
+    @Environment(\.scenePhase) private var scenePhase
+#if os(macOS)
+    @Environment(\.controlActiveState) private var controlActiveState
+#endif
     /// Canvas 内のラベルも文字サイズ設定に追従させる。大きくしすぎると星図が文字で埋まるため上限を設ける。
     @ScaledMetric(relativeTo: .caption2) private var scaledLabelFontSize: CGFloat = StarMapLayout.labelFontSize
 
@@ -134,10 +140,6 @@ struct StarMapCanvasView: View {
                         handleTap(at: location, size: size)
                     }
 
-#if os(macOS)
-                gyroModeIndicator
-#endif
-
                 // ピンチ中のみ視野角を表示
                 if allowsManualFOVAdjustment && gestureScale != 1.0 {
                     pinchFOVOverlay
@@ -150,8 +152,16 @@ struct StarMapCanvasView: View {
             .onAppear {
                 viewModel.activatePresentationIfNeeded()
                 onCanvasAppear(size)
+#if os(macOS)
+                // 開いた直後から矢印キーなどが効くよう、クリックを待たずにフォーカスを当てる。
+                isFocused = true
+#endif
+            }
+            .onDisappear {
+                inertiaTask?.cancel()
             }
             .scrollWheelZoom(isEnabled: allowsManualFOVAdjustment) { deltaY, preciseScrolling in
+                inertiaTask?.cancel()
                 let updatedFOV = Self.zoomedFOV(
                     currentFOV: viewModel.fov,
                     scrollDeltaY: deltaY,
@@ -202,9 +212,29 @@ struct StarMapCanvasView: View {
             }
             .accessibilityAction(named: Text(L10n.tr("次の天体を選択"))) {
                 selectNextVisibleObject(size: size)
+                announceSelection()
+            }
+            .accessibilityAction(named: Text(L10n.tr("上を向く"))) {
+                guard !viewModel.isGyroMode else { return }
+                _ = handleAltitudeKey(step: StarMapLayout.accessibilityAltitudeStep)
+            }
+            .accessibilityAction(named: Text(L10n.tr("下を向く"))) {
+                guard !viewModel.isGyroMode else { return }
+                _ = handleAltitudeKey(step: -StarMapLayout.accessibilityAltitudeStep)
+            }
+            .accessibilityAction(named: Text(L10n.tr("拡大"))) {
+                _ = handleZoomKey(step: -StarMapLayout.zoomStep)
+            }
+            .accessibilityAction(named: Text(L10n.tr("縮小"))) {
+                _ = handleZoomKey(step: StarMapLayout.zoomStep)
+            }
+            .accessibilityAction(named: Text(L10n.tr("選択を解除"))) {
+                viewModel.clearSelection()
             }
             .focusable()
             .focused($isFocused)
+            // 星図全体に付くフォーカスリングは内容を縁取るだけで意味を持たないため出さない。
+            .focusEffectDisabled()
             // MARK: Keyboard Navigation (デフォルト phases = [.down, .repeat])
             .onKeyPress(.leftArrow) {
                 handleAzimuthKey(step: -StarMapLayout.directionStep)
@@ -219,6 +249,13 @@ struct StarMapCanvasView: View {
                 handleAltitudeKey(step: -StarMapLayout.directionStep)
             }
             .onKeyPress(KeyEquivalent("=")) {
+                handleZoomKey(step: -StarMapLayout.zoomStep)
+            }
+            // JIS 配列では "=" と "+" がどちらも Shift を要するため、Shift なしで押せる ";" でも拡大できるようにする。
+            .onKeyPress(KeyEquivalent("+")) {
+                handleZoomKey(step: -StarMapLayout.zoomStep)
+            }
+            .onKeyPress(KeyEquivalent(";")) {
                 handleZoomKey(step: -StarMapLayout.zoomStep)
             }
             .onKeyPress(KeyEquivalent("-")) {
@@ -249,23 +286,29 @@ struct StarMapCanvasView: View {
 
     private func handleTap(at location: CGPoint, size: CGSize) {
         isFocused = true
-        guard let hit = hitTest(at: location, size: size) else {
+        inertiaTask?.cancel()
+        guard let target = hitTest(at: location, size: size) else {
             viewModel.clearSelection()
             return
         }
-        viewModel.select(hit.target)
-        if let star = hit.star {
-            onStarSelected?(star)
-        }
+        viewModel.select(target)
+    }
+
+    /// VoiceOver の操作で選択が変わったとき、選んだ天体を読み上げる。
+    private func announceSelection() {
+        guard let selected = viewModel.selectedObject else { return }
+        AccessibilityNotification.Announcement(selected.accessibilityDescription).post()
     }
 
     private func handleAzimuthKey(step: Double) -> KeyPress.Result {
+        inertiaTask?.cancel()
         viewModel.viewAzimuth = (viewModel.viewAzimuth + step + 360)
             .truncatingRemainder(dividingBy: 360)
         return .handled
     }
 
     private func handleAltitudeKey(step: Double) -> KeyPress.Result {
+        inertiaTask?.cancel()
         viewModel.viewAltitude = max(-10, min(89, viewModel.viewAltitude + step))
         return .handled
     }
@@ -323,6 +366,21 @@ struct StarMapCanvasView: View {
         viewModel.isNight && !reduceMotion
     }
 
+    /// 明滅の再描画を止めるか。アプリやウインドウが前面にない間は描き直さない。
+    private var isScintillationPaused: Bool {
+        guard scintillationEnabled, scenePhase == .active else { return true }
+#if os(macOS)
+        return controlActiveState == .inactive
+#else
+        return false
+#endif
+    }
+
+    /// 薄明の空で見える限界等級。カメラ映像の上では空の明るさが分からないため制限しない。
+    private var twilightLimitingMagnitude: Double {
+        drawsDynamicSky ? StarMapStarStyle.twilightLimitingMagnitude(sunAltitude: viewModel.sunAltitude) : .infinity
+    }
+
     /// 星図は 2 枚の Canvas に分けて描く。
     /// - 下層: 空・地面・星座線・天の川・暗い星。視点や表示内容が変わったときだけ描き直す。
     /// - 上層: 明るい星（シンチレーションで明滅する）とそれより手前に描くもの。夜間は TimelineView で 4fps 更新する。
@@ -335,7 +393,7 @@ struct StarMapCanvasView: View {
                 drawStaticSkyLayer(ctx: ctx, size: sz, projection: gnomonicProjection(size: sz))
                 signposter.endInterval("StarMapCanvasDraw", signpostState)
             }
-            TimelineView(.animation(minimumInterval: 0.25, paused: !scintillationEnabled)) { timeline in
+            TimelineView(.animation(minimumInterval: 0.25, paused: isScintillationPaused)) { timeline in
                 Canvas { ctx, sz in
                     let scintillationTime = scintillationTimeOverride
                         ?? (scintillationEnabled ? timeline.date.timeIntervalSinceReferenceDate : 0)
@@ -423,50 +481,120 @@ struct StarMapCanvasView: View {
         }
 
         // 地平線・地面描画
-        drawGnomonicGround(ctx: ctx, size: size, projection: projection)
+        let groundPath = drawGnomonicGround(ctx: ctx, size: size, projection: projection)
+
+        // 地平線より下の星・星座線・天の川は地面の上に浮いて見えるため、空の側だけに描く。
+        // カメラ映像の上では実景の地平線と一致しないことがあるため切り抜かない。
+        var skyCtx = ctx
+        if drawsDynamicSky, let groundPath {
+            skyCtx.clip(to: groundPath, options: .inverse)
+        }
+
+        // 地平線へ向かう淡いにじみ（空の側だけ）
+        if drawsDynamicSky {
+            drawHorizonGlow(ctx: skyCtx, size: size, projection: projection)
+        }
 
         // 星座線
         if viewModel.showsConstellationLines {
             var constPath = Path()
             for line in viewModel.constellationLines {
-                if let p1 = projection.project(horizontal: line.start),
-                   let p2 = projection.project(horizontal: line.end),
+                // 片端が視線の後ろ側にある線分は、見えている側だけを残して描く（線分ごと捨てると広角で途切れる）。
+                guard let visible = GnomonicProjectionMath.clippedToNearPlane(
+                    start: line.start, end: line.end, forward: projection.forward
+                ) else { continue }
+                if let p1 = projection.project(horizontal: visible.start),
+                   let p2 = projection.project(horizontal: visible.end),
                    !Self.isSegmentOutsideCanvas(p1, p2, canvasSize: size, margin: 2) {
                     constPath.move(to: p1)
                     constPath.addLine(to: p2)
                 }
             }
-            ctx.stroke(constPath,
-                       with: .color(Self.constellationLineColor),
-                       lineWidth: 1)
+            skyCtx.stroke(constPath,
+                          with: .color(Self.constellationLineColor),
+                          lineWidth: 1)
         }
 
         // 天の川バンド（星座線の上、恒星の下に描画）
         if viewModel.isNight && viewModel.showsMilkyWay {
             drawGnomonicMilkyWayBand(
-                ctx: ctx,
-                project: { alt, az in
-                    projection.project(altitudeRadians: alt, azimuthRadians: az)
-                }
+                ctx: skyCtx,
+                canvasSize: size,
+                project: { projection.project(horizontal: $0) }
             )
         }
 
         // 暗い恒星（明るい星は上層で描く）
         let starField = viewModel.starField
         drawFaintStarsBatched(
-            ctx: ctx,
+            ctx: skyCtx,
             starField: starField,
             isDark: viewModel.isNight,
             moonBrightness: currentMoonBrightness,
+            twilightLimitingMagnitude: twilightLimitingMagnitude,
+            limitingMagnitude: StarMapStarStyle.limitingMagnitude(fov: effectiveGnomonicFOV()),
             canvasSize: size,
             projector: projection.equatorialProjector(rotation: starField.rotation)
         )
     }
 
+    /// 地平線から空へ向かって薄れるにじみを描く。単色の空に奥行きを与える。
+    private func drawHorizonGlow(ctx: GraphicsContext, size: CGSize, projection: GnomonicProjectionContext) {
+        let coefficients = horizonCoefficients(projection: projection)
+        let normalLength = hypot(coefficients.a, coefficients.b)
+        // 天頂・天底を向いているときは地平線が画面の無限遠にあり、向きが定まらない。
+        guard normalLength > 1e-6 else { return }
+        // 空の側（value > 0）へ向かう単位ベクトルと、画面中心から地平線への符号付き距離。
+        let normal = CGVector(dx: coefficients.a / normalLength, dy: coefficients.b / normalLength)
+        let center = CGPoint(x: projection.cx, y: projection.cy)
+        let distance = coefficients.value(at: center) / normalLength
+        let start = CGPoint(x: center.x - normal.dx * distance, y: center.y - normal.dy * distance)
+        let reach = projection.scale * tan(StarMapLayout.horizonGlowAltitude * .pi / 180)
+        let end = CGPoint(x: start.x + normal.dx * reach, y: start.y + normal.dy * reach)
+        let glow = StarMapPalette.horizonGlow(sunAltitude: viewModel.sunAltitude)
+        ctx.fill(
+            Rectangle().path(in: CGRect(origin: .zero, size: size)),
+            with: .linearGradient(
+                Gradient(colors: [glow.color.opacity(glow.opacity), glow.color.opacity(0)]),
+                startPoint: start,
+                endPoint: end
+            )
+        )
+    }
+
+    private func horizonCoefficients(
+        projection: GnomonicProjectionContext
+    ) -> GnomonicProjectionMath.HorizonLineCoefficients {
+        GnomonicProjectionMath.horizonLineCoefficients(
+            cx: projection.cx,
+            cy: projection.cy,
+            scale: projection.scale,
+            forwardZ: projection.forward.z,
+            rightZ: projection.right.z,
+            upZ: projection.up.z
+        )
+    }
+
+    /// 地面の半平面（画面内に見えている部分）。地平線が画面に入っていなければ nil。
+    private func groundPath(size: CGSize, projection: GnomonicProjectionContext) -> Path? {
+        let groundPolygon = GnomonicProjectionMath.clippedGroundPolygon(
+            in: CGRect(origin: .zero, size: size),
+            coefficients: horizonCoefficients(projection: projection)
+        )
+        guard groundPolygon.count >= 3 else { return nil }
+        var path = Path()
+        path.move(to: groundPolygon[0])
+        for point in groundPolygon.dropFirst() {
+            path.addLine(to: point)
+        }
+        path.closeSubpath()
+        return path
+    }
+
     /// 視点が連続的に動いている可能性があるか（ドラッグ・ピンチ・ジャイロ・時刻スライダー操作中）。
     /// 星座ラベルの再配置を間引く判断に使う。動きが止まれば通常どおり配置し直す。
     private var isViewMoving: Bool {
-        gestureDragOffset != .zero || gestureScale != 1.0
+        gestureDragOffset != .zero || gestureScale != 1.0 || inertiaTask != nil
             || viewModel.isGyroMode || viewModel.isTimeSliderScrubbing
     }
 
@@ -490,18 +618,25 @@ struct StarMapCanvasView: View {
         let terrain = viewModel.terrainProfile
         let fontSize = labelFontSize
         let tone = labelTone
+        let twilightLimit = twilightLimitingMagnitude
+        let selectionTarget = viewModel.selectionTarget
         let selectedStarIndex: Int? = {
-            if case .star(let catalogIndex) = viewModel.selectionTarget { return catalogIndex }
+            if case .star(let catalogIndex) = selectionTarget { return catalogIndex }
             return nil
         }()
+        // 星名・惑星名・放射点名を描いた範囲と月の範囲。星座名はこれらを避けて置く。
+        var occupiedRects: [CGRect] = []
         starField.forEachProjectedStar(
             in: starField.brightCatalogIndices,
             projector: projection.equatorialProjector(rotation: starField.rotation)
         ) { index, sinAltitude, pt in
+            // 地平線より下の星は地面の上に浮いて見えるため描かない（カメラ映像の上では従来どおり）。
+            if drawsDynamicSky, sinAltitude <= 0 { return }
             let star = catalog[index]
             let altitude = asin(min(1, sinAltitude)) * 180 / .pi
             // 地平線や地形に隠れた星の名前だけが地面の上に浮かないようにする。
             let hasLabel = star.magnitude < StarMapStarStyle.labelMagnitudeLimit && !star.name.isEmpty
+                && star.magnitude <= twilightLimit
                 && isAboveObstruction(altitude: altitude, catalogIndex: index, starField: starField, terrain: terrain)
             let extent = StarMapStarStyle.drawExtent(magnitude: star.magnitude)
                 + (hasLabel ? StarMapStarStyle.labelCullingMargin : 0)
@@ -510,11 +645,68 @@ struct StarMapCanvasView: View {
                      isDark: isDark, precomputedColor: geometry.colors[index],
                      altitude: altitude,
                      moonBrightness: moonBright,
+                     twilightLimitingMagnitude: twilightLimit,
                      scintillationTime: scintillationTime,
                      starRA: star.ra)
             // 選択中の星は選択リングがラベルに重なるため描かない。名前は情報カードに出ている。
-            if hasLabel, selectedStarIndex != index {
-                drawStarLabel(ctx: ctx, at: pt, name: star.localizedName, fontSize: fontSize, tone: tone)
+            if hasLabel, selectedStarIndex != index,
+               let bounds = drawSideLabel(
+                   ctx: ctx, text: star.localizedName, at: pt,
+                   objectRadius: StarMapStarStyle.radius(magnitude: star.magnitude),
+                   fontSize: fontSize - StarMapLayout.secondaryLabelFontSizeReduction,
+                   color: tone.starLabelColor, canvasSize: size
+               ) {
+                occupiedRects.append(bounds)
+            }
+        }
+
+        // 月・惑星・放射点の位置を先に求め、名前の範囲を星座名の配置から除く。
+        func projected(altitude: Double, azimuth: Double) -> CGPoint? {
+            guard altitude > StarMapLayout.minimumDrawnObjectAltitude else { return nil }
+            return projection.project(altitudeRadians: altitude * .pi / 180, azimuthRadians: azimuth * .pi / 180)
+        }
+        let moonPoint = projected(altitude: viewModel.moonAltitude, azimuth: viewModel.moonAzimuth)
+        if let moonPoint {
+            let radius = StarMapLayout.moonRadius
+            occupiedRects.append(CGRect(x: moonPoint.x - radius, y: moonPoint.y - radius,
+                                        width: radius * 2, height: radius * 2))
+        }
+        let planets: [(planet: PlanetPosition, point: CGPoint)] = viewModel.showsPlanets
+            ? viewModel.planetPositions.compactMap { planet in
+                projected(altitude: planet.altitude, azimuth: planet.azimuth).map { (planet, $0) }
+            }
+            : []
+        let radiants: [(shower: MeteorShower, point: CGPoint)] = viewModel.showsMeteorShowers
+            ? viewModel.meteorShowerRadiants.compactMap { radiant in
+                projected(altitude: radiant.altitude, azimuth: radiant.azimuth).map { (radiant.shower, $0) }
+            }
+            : []
+        let bounds = CGRect(origin: .zero, size: size)
+        for entry in planets where bounds.contains(entry.point) {
+            let labelSize = ConstellationLabelLayoutEngine.estimateLabelSize(
+                text: entry.planet.localizedName, fontSize: Double(fontSize)
+            )
+            if let placement = Self.sideLabelPlacement(
+                for: entry.point,
+                objectRadius: Self.planetRadius(magnitude: entry.planet.magnitude),
+                labelSize: labelSize,
+                canvasSize: size
+            ) {
+                occupiedRects.append(placement.bounds)
+            }
+        }
+        for entry in radiants where bounds.contains(entry.point) {
+            let labelSize = ConstellationLabelLayoutEngine.estimateLabelSize(
+                text: entry.shower.localizedName,
+                fontSize: Double(fontSize - StarMapLayout.secondaryLabelFontSizeReduction)
+            )
+            if let placement = Self.sideLabelPlacement(
+                for: entry.point,
+                objectRadius: StarMapLayout.meteorRadiantExtent,
+                labelSize: labelSize,
+                canvasSize: size
+            ) {
+                occupiedRects.append(placement.bounds)
             }
         }
 
@@ -536,7 +728,9 @@ struct StarMapCanvasView: View {
                 candidates: constellationLabelCandidates,
                 canvasSize: size,
                 reservedBottomInset: showsCardinalOverlay ? Double(cardinalOverlayBottomInset) + 20 : 0,
+                reservedTopInset: Double(labelTopInset),
                 fontSize: Double(fontSize),
+                occupiedRects: occupiedRects,
                 isViewMoving: isViewMoving
             ) {
                 ctx.draw(
@@ -550,66 +744,42 @@ struct StarMapCanvasView: View {
         }
 
         // 月
-        if viewModel.moonAltitude > StarMapLayout.minimumDrawnObjectAltitude {
-            let alt = viewModel.moonAltitude * .pi / 180
-            if let pt = projection.project(
-                altitudeRadians: alt,
-                azimuthRadians: viewModel.moonAzimuth * .pi / 180
-            ) {
-                // 輝面は太陽の方向（Meeus 48 章の位置角）を空の向きに合わせて描く
-                let brightLimbScreenAngle = viewModel.moonBrightLimbZenithAngle.flatMap { zenithAngle in
-                    Self.moonBrightLimbScreenAngle(
-                        zenithAngleDegrees: zenithAngle,
-                        altitudeDegrees: viewModel.moonAltitude,
-                        azimuthDegrees: viewModel.moonAzimuth
-                    ) { altitudeRadians, azimuthRadians in
-                        projection.project(altitudeRadians: altitudeRadians, azimuthRadians: azimuthRadians)
-                    }
+        if let moonPoint {
+            // 輝面は太陽の方向（Meeus 48 章の位置角）を空の向きに合わせて描く
+            let brightLimbScreenAngle = viewModel.moonBrightLimbZenithAngle.flatMap { zenithAngle in
+                Self.moonBrightLimbScreenAngle(
+                    zenithAngleDegrees: zenithAngle,
+                    altitudeDegrees: viewModel.moonAltitude,
+                    azimuthDegrees: viewModel.moonAzimuth
+                ) { altitudeRadians, azimuthRadians in
+                    projection.project(altitudeRadians: altitudeRadians, azimuthRadians: azimuthRadians)
                 }
-                drawMoon(ctx: ctx, at: pt, phase: viewModel.moonPhase, brightLimbScreenAngle: brightLimbScreenAngle)
             }
+            drawMoon(ctx: ctx, at: moonPoint, phase: viewModel.moonPhase, brightLimbScreenAngle: brightLimbScreenAngle)
         }
 
         // 銀河系中心
-        if viewModel.galacticCenterAltitude > StarMapLayout.minimumDrawnObjectAltitude {
-            let alt = viewModel.galacticCenterAltitude * .pi / 180
-            if let pt = projection.project(
-                altitudeRadians: alt,
-                azimuthRadians: viewModel.galacticCenterAzimuth * .pi / 180
-            ) {
-                drawGalacticCenter(ctx: ctx, at: pt)
-            }
+        if let point = projected(altitude: viewModel.galacticCenterAltitude,
+                                 azimuth: viewModel.galacticCenterAzimuth) {
+            drawGalacticCenter(ctx: ctx, at: point)
         }
 
-        // 惑星
-        if viewModel.showsPlanets {
-            for planet in viewModel.planetPositions where planet.altitude > StarMapLayout.minimumDrawnObjectAltitude {
-                let alt = planet.altitude * .pi / 180
-                if let pt = projection.project(
-                    altitudeRadians: alt,
-                    azimuthRadians: planet.azimuth * .pi / 180
-                ) {
-                    drawPlanet(ctx: ctx, at: pt, planet: planet, fontSize: fontSize, tone: tone)
-                }
-            }
+        // 惑星（選択中は選択リングが名前に重なるため、名前を描かない）
+        for entry in planets {
+            drawPlanet(ctx: ctx, at: entry.point, planet: entry.planet, fontSize: fontSize, tone: tone,
+                       canvasSize: size,
+                       showsLabel: selectionTarget != .planet(name: entry.planet.name))
         }
 
         // 流星群放射点
-        if viewModel.showsMeteorShowers {
-            for radiant in viewModel.meteorShowerRadiants
-            where radiant.altitude > StarMapLayout.minimumDrawnObjectAltitude {
-                let alt = radiant.altitude * .pi / 180
-                if let pt = projection.project(
-                    altitudeRadians: alt,
-                    azimuthRadians: radiant.azimuth * .pi / 180
-                ) {
-                    drawMeteorShowerRadiant(ctx: ctx, at: pt, shower: radiant.shower, fontSize: fontSize)
-                }
-            }
+        for entry in radiants {
+            drawMeteorShowerRadiant(ctx: ctx, at: entry.point, shower: entry.shower, fontSize: fontSize,
+                                    canvasSize: size,
+                                    showsLabel: selectionTarget != .meteorShowerRadiant(showerID: entry.shower.id))
         }
 
         // 地形シルエット（最前面: 天体を自然に隠す）
-        if let terrain = viewModel.terrainProfile {
+        if let terrain {
             drawGnomonicTerrainSilhouette(
                 ctx: ctx,
                 project: { alt, az in
@@ -618,7 +788,8 @@ struct StarMapCanvasView: View {
                 centerAz: effectiveGnomonicCenter(size: size).az,
                 fov: effectiveGnomonicFOV(),
                 size: size,
-                terrain: terrain
+                terrain: terrain,
+                groundPath: groundPath(size: size, projection: projection)
             )
         }
 
@@ -657,27 +828,15 @@ struct StarMapCanvasView: View {
 
     // MARK: - Gnomonic Ground / Horizon / Cardinals
 
+    /// 地面と地平線を描き、地面の範囲を返す（空の側だけに描く切り抜きに使う）。
+    @discardableResult
     private func drawGnomonicGround(ctx: GraphicsContext,
                                     size: CGSize,
-                                    projection: GnomonicProjectionContext) {
+                                    projection: GnomonicProjectionContext) -> Path? {
         let rect = CGRect(origin: .zero, size: size)
-        let coefficients = GnomonicProjectionMath.horizonLineCoefficients(
-            cx: projection.cx,
-            cy: projection.cy,
-            scale: projection.scale,
-            forwardZ: projection.forward.z,
-            rightZ: projection.right.z,
-            upZ: projection.up.z
-        )
-        let groundPolygon = GnomonicProjectionMath.clippedGroundPolygon(in: rect, coefficients: coefficients)
+        let groundPath = groundPath(size: size, projection: projection)
 
-        if groundPolygon.count >= 3 {
-            var groundPath = Path()
-            groundPath.move(to: groundPolygon[0])
-            for point in groundPolygon.dropFirst() {
-                groundPath.addLine(to: point)
-            }
-            groundPath.closeSubpath()
+        if let groundPath {
             ctx.fill(
                 groundPath,
                 with: .color(
@@ -686,7 +845,9 @@ struct StarMapCanvasView: View {
             )
         }
 
-        if let horizonSegment = GnomonicProjectionMath.horizonLineSegment(in: rect, coefficients: coefficients) {
+        if let horizonSegment = GnomonicProjectionMath.horizonLineSegment(
+            in: rect, coefficients: horizonCoefficients(projection: projection)
+        ) {
             var horizonPath = Path()
             horizonPath.move(to: horizonSegment.0)
             horizonPath.addLine(to: horizonSegment.1)
@@ -694,6 +855,7 @@ struct StarMapCanvasView: View {
                        with: .color(horizonOverlayStyle.horizonStrokeColor),
                        lineWidth: 1)
         }
+        return groundPath
     }
 
     private func cardinalLabelPlacements(size: CGSize) -> [CardinalOverlayPlacement] {
@@ -825,13 +987,14 @@ struct StarMapCanvasView: View {
     // MARK: - Hit Testing (タップ/クリック判定 — 心射図法)
 
     /// タップ/クリック座標にある天体を返す。月・惑星・放射点・銀河系中心を恒星より優先し、
-    /// それらが無ければ最も近い明るい星 (等級 ≤ 2.5) を返す。閾値 (pt) 以内に何も無ければ nil。
+    /// それらが無ければ近くの恒星（名前付きの星すべてと、肉眼で目立つ無名の星）を返す。
+    /// 閾値 (pt) 以内に何も無ければ nil。
     /// 描画と同じ投影（ロール込み）を使うため、ジャイロ操作中も画面上の見た目どおりに当たる。
     private func hitTest(
         at tapPoint: CGPoint,
         size: CGSize,
         threshold: CGFloat = StarMapLayout.selectionHitRadius
-    ) -> (target: StarMapSelectionTarget, star: StarPosition?)? {
+    ) -> StarMapSelectionTarget? {
         let projection = gnomonicProjection(size: size)
 
         var nearest: (target: StarMapSelectionTarget, distance: CGFloat)?
@@ -846,22 +1009,26 @@ struct StarMapCanvasView: View {
             }
         }
         if let nearest {
-            return (nearest.target, nil)
+            return nearest.target
         }
 
         // 地平線より下、または地形シルエットに隠れている星は描画上見えないため選択対象から外す。
+        // 薄明で描かれていない暗い星も対象にしない。
         let terrain = viewModel.terrainProfile
-        let selectableStars = viewModel.starField.starPositions(maxMagnitude: 2.5).filter {
-            Self.isSelectableForHitTest(altitude: $0.altitude, azimuth: $0.azimuth, terrain: terrain)
+        let visibleLimit = min(twilightLimitingMagnitude, StarMapStarStyle.limitingMagnitude(fov: effectiveGnomonicFOV()))
+        let selectableStars = viewModel.starField.selectableStarPositions().filter {
+            $0.star.magnitude <= visibleLimit
+                && Self.isSelectableForHitTest(altitude: $0.altitude, azimuth: $0.azimuth, terrain: terrain)
         }
         let index = StarMapSpatialIndex(
             stars: selectableStars,
             projection: { projection.project(altitudeRadians: $0, azimuthRadians: $1) },
             canvasSize: size,
+            maxMagnitude: .infinity,
             minAltitude: 0
         )
         guard let star = index.nearest(to: tapPoint, threshold: threshold) else { return nil }
-        return (.star(catalogIndex: star.catalogIndex), star)
+        return .star(catalogIndex: star.catalogIndex)
     }
 
     /// 選択中の天体の画面上の位置。投影できない（視線の後ろ側にある）場合は nil。
@@ -960,6 +1127,13 @@ struct StarMapCanvasView: View {
             .updating($gestureDragOffset) { value, state, _ in
                 state = value.translation
             }
+            .onChanged { [self] _ in
+                // 新しいドラッグが始まったら、前の慣性を止める。
+                if inertiaTask != nil {
+                    inertiaTask?.cancel()
+                    inertiaTask = nil
+                }
+            }
             .onEnded { [self] value in
                 guard !isDragSuppressedByPinch else {
                     isDragSuppressedByPinch = false
@@ -975,7 +1149,62 @@ struct StarMapCanvasView: View {
                 )
                 viewModel.viewAltitude = adjustedCenter.alt
                 viewModel.viewAzimuth = adjustedCenter.az
+                startDragInertia(
+                    remaining: CGSize(
+                        width: value.predictedEndTranslation.width - value.translation.width,
+                        height: value.predictedEndTranslation.height - value.translation.height
+                    ),
+                    scale: scale
+                )
             }
+    }
+
+    /// 慣性で進める移動量（pt）を返す。短すぎる余りは無視し、長すぎる余りは上限で頭打ちにする。
+    nonisolated static func dragInertiaTranslation(remaining: CGSize) -> CGSize? {
+        let distance = hypot(remaining.width, remaining.height)
+        guard distance >= StarMapLayout.dragInertiaMinimumDistance else { return nil }
+        let limited = min(distance, StarMapLayout.dragInertiaMaximumDistance)
+        return CGSize(width: remaining.width / distance * limited, height: remaining.height / distance * limited)
+    }
+
+    /// 慣性の進み具合（0...1 の時間に対する 0...1 の移動割合）。始めは速く、終わりに向けて減速する。
+    nonisolated static func dragInertiaProgress(_ fraction: Double) -> Double {
+        let t = min(1, max(0, fraction))
+        return 1 - pow(1 - t, 3)
+    }
+
+    /// 指を離したあとも、はじいた向きへ少し流してから止める。「視差効果を減らす」では行わない。
+    private func startDragInertia(remaining: CGSize, scale: Double) {
+        inertiaTask?.cancel()
+        inertiaTask = nil
+        guard !reduceMotion, !viewModel.isGyroMode,
+              let total = Self.dragInertiaTranslation(remaining: remaining) else { return }
+        inertiaTask = Task { @MainActor in
+            let clock = ContinuousClock()
+            let start = clock.now
+            var applied = 0.0
+            while !Task.isCancelled {
+                let elapsed = clock.now - start
+                let seconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
+                let progress = Self.dragInertiaProgress(seconds / StarMapLayout.dragInertiaDuration)
+                let step = progress - applied
+                applied = progress
+                let center = GnomonicProjectionMath.adjustedCenter(
+                    altitude: viewModel.viewAltitude,
+                    azimuth: viewModel.viewAzimuth,
+                    translation: CGSize(width: total.width * step, height: total.height * step),
+                    scale: scale
+                )
+                viewModel.viewAltitude = center.alt
+                viewModel.viewAzimuth = center.az
+                if progress >= 1 {
+                    // 止まったことを伝え、星座名の配置を確定させる。
+                    inertiaTask = nil
+                    break
+                }
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+        }
     }
 
     // MARK: - Pinch Gesture (視野角ズーム)
@@ -987,6 +1216,7 @@ struct StarMapCanvasView: View {
                 state = value.magnification
             }
             .onChanged { [self] _ in
+                inertiaTask?.cancel()
                 if !isDragSuppressedByPinch {
                     isDragSuppressedByPinch = true
                 }
@@ -1009,15 +1239,6 @@ struct StarMapCanvasView: View {
         guard size.width > 0, size.height > 0 else { return }
         viewModel.updateCanvasSize(size)
         viewModel.applyInitialPoseIfNeeded()
-    }
-
-    // MARK: - Gyro Mode Indicator
-
-    private var gyroModeIndicator: some View {
-        GyroModeIndicatorView(
-            azimuth: viewModel.viewAzimuth,
-            altitude: viewModel.viewAltitude
-        )
     }
 }
 

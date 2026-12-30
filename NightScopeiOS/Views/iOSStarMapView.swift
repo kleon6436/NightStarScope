@@ -31,6 +31,10 @@ struct iOSStarMapView: View {
     @State private var cameraNotice: CameraNotice?
     /// ジャイロ操作を開始できなかったときの案内。ユーザーが閉じるか、開始に成功するまで出す。
     @State private var motionNotice: CameraNotice?
+    /// 磁北基準で表示している旨の案内を閉じたか。ジャイロ操作を始め直すまで再表示しない。
+    @State private var didDismissMagneticNorthNotice = false
+    /// 上部ヘッダーの高さ。星座名がタイトルやボタンに重ならないよう、キャンバスへ渡す。
+    @State private var topOverlayHeight: CGFloat = 0
     /// 「現在」を押すたびに増やし、触覚フィードバックを鳴らす。
     @State private var nowFeedbackTrigger = 0
     @State private var cameraPermissionRequestID = 0
@@ -56,11 +60,19 @@ struct iOSStarMapView: View {
                         backgroundColor: controlState.isCameraBackgroundVisible ? .clear : StarMapPalette.canvasBackground,
                         drawsDynamicSky: !controlState.isCameraBackgroundVisible,
                         horizonOverlayStyle: IOSDesignTokens.StarMap.horizonOverlayStyle,
-                        fovOverride: cameraAlignedHorizontalFOV
+                        fovOverride: cameraAlignedHorizontalFOV,
+                        labelTopInset: proxy.safeAreaInsets.top + Spacing.sm + topOverlayHeight
                     )
                         .ignoresSafeArea(edges: [.top, .bottom])
 
+                    topScrim(height: proxy.safeAreaInsets.top + Spacing.sm + topOverlayHeight)
+
                     topOverlaySection
+                        .onGeometryChange(for: CGFloat.self) { proxy in
+                            proxy.size.height
+                        } action: { newHeight in
+                            topOverlayHeight = newHeight
+                        }
                         .padding(.horizontal, Spacing.sm)
                         .padding(.top, Spacing.sm)
                     // 選択中の天体のカードは下部パネルのすぐ上に積む。高さはまとめて測り、方位ラベルが隠れないようにする。
@@ -71,7 +83,7 @@ struct iOSStarMapView: View {
                         }
                         bottomControlPanel
                     }
-                    .animation(.standard, value: viewModel.selectionTarget)
+                    .animation(reduceMotion ? nil : .standard, value: viewModel.selectionTarget)
                     .onGeometryChange(for: CGFloat.self) { proxy in
                         proxy.size.height
                     } action: { newHeight in
@@ -104,6 +116,10 @@ struct iOSStarMapView: View {
         .sensoryFeedback(.impact, trigger: viewModel.isGyroMode)
         .sensoryFeedback(.impact(weight: .light), trigger: isCameraBackgroundEnabled)
         .sensoryFeedback(.selection, trigger: nowFeedbackTrigger)
+        .sensoryFeedback(.selection, trigger: viewModel.selectionTarget) { _, newTarget in
+            // 選んだときだけ鳴らす（選択解除では鳴らさない）。
+            newTarget != nil
+        }
         .onChange(of: viewModel.isGyroMode) { handleGyroChange() }
         .onChange(of: isCameraBackgroundEnabled) { syncCameraSession() }
         .onChange(of: scenePhase) { _, newPhase in
@@ -164,14 +180,51 @@ struct iOSStarMapView: View {
         .ignoresSafeArea()
     }
 
+    /// ヘッダーの背後に敷く薄い影。明るい星や天の川の上でもタイトルとボタンを読みやすくする。
+    private func topScrim(height: CGFloat) -> some View {
+        // 画面全体に広げた透明な面の上端へ重ね、セーフエリアの外（画面の最上部）から敷く。
+        Color.clear
+            .overlay(alignment: .top) {
+                LinearGradient(
+                    colors: [.black.opacity(Self.topScrimOpacity), .clear],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: height + Self.topScrimFadeLength)
+            }
+            .ignoresSafeArea(edges: .top)
+            .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private static let topScrimOpacity = 0.45
+    /// ヘッダーの下端より先へ影を伸ばして消す長さ（pt）。
+    private static let topScrimFadeLength: CGFloat = 32
+
+    /// 磁北基準の案内を出しているか（ほかの案内が無く、まだ閉じていないとき）。
+    private var isShowingMagneticNorthNotice: Bool {
+        controlState.displayedCameraNotice == .magneticNorthFallback
+    }
+
+    private var noticeDismissAction: (() -> Void)? {
+        if motionNotice != nil {
+            return { motionNotice = nil }
+        }
+        if isShowingMagneticNorthNotice {
+            return { didDismissMagneticNorthNotice = true }
+        }
+        return nil
+    }
+
     private var topOverlaySection: some View {
         iOSStarMapHeaderOverlay(
             controlState: controlState,
             onOpenDisplaySettings: openDisplaySettings,
             onToggleCameraBackground: toggleCameraBackground,
             onToggleGyroMode: toggleGyroMode,
+            onFaceNorth: faceNorth,
             onOpenSettings: openAppSettings,
-            onDismissNotice: motionNotice == nil ? nil : { motionNotice = nil }
+            onDismissNotice: noticeDismissAction
         )
         .dynamicTypeSize(...IOSDesignTokens.StarMap.maximumOverlayTypeSize)
     }
@@ -338,12 +391,23 @@ struct iOSStarMapView: View {
             // Slider のつまみ半径ぶん内側に寄せ、スライダーのトラック端と揃える。
             .padding(.horizontal, IOSDesignTokens.StarMap.heatBarTrackInset)
 
+            if !viewModel.isTimeSliderAvailable {
+                Text("この日は日没と日の出がないため、時刻を動かせません")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if viewModel.isShowingSunsetInsteadOfCurrentTime {
+                Label(L10n.tr("日中のため日没時刻を表示中"), systemImage: "sunset")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
+
+            // 丸めは ViewModel が行う。夜が無い日は範囲が空になり Slider が扱えないため、幅を持たせて無効にする。
             Slider(
                 value: timeSliderBinding,
-                in: 0...viewModel.timeSliderMaximumMinutes,
-                step: 1,
+                in: viewModel.timeSliderRange,
                 onEditingChanged: timeSliderEditingChanged
             )
+            .disabled(!viewModel.isTimeSliderAvailable)
             .tint(.accentColor)
             .accessibilityLabel(L10n.tr("時刻"))
             .accessibilityValue(viewModel.displayTimeString)
@@ -402,7 +466,7 @@ struct iOSStarMapView: View {
         }
         if let next = viewModel.nextMeteorShower {
             return (
-                L10n.format("%@ %d日後", next.shower.localizedName, next.daysUntilPeak),
+                StarMapViewModel.nextMeteorShowerText(name: next.shower.localizedName, daysUntilPeak: next.daysUntilPeak),
                 .secondary
             )
         }
@@ -427,9 +491,10 @@ struct iOSStarMapView: View {
             if let motionNotice { return motionNotice }
             guard viewModel.isGyroMode else { return nil }
             if !cameraController.hasCameraHardware {
-                return .cameraUnavailable
+                // シミュレータなどカメラの無い環境でも、方位の案内は優先して伝える。
+                return magneticNorthNotice ?? .cameraUnavailable
             }
-            return cameraNotice
+            return cameraNotice ?? magneticNorthNotice
         }()
 
         let cameraButtonHelpText: String = {
@@ -498,6 +563,19 @@ struct iOSStarMapView: View {
         )
     }
 
+    /// 位置情報が無く、星図の方位が磁北基準のままになっているときの案内。
+    private var magneticNorthNotice: CameraNotice? {
+        motionController.isUsingUncorrectedMagneticNorth && !didDismissMagneticNorthNotice
+            ? .magneticNorthFallback
+            : nil
+    }
+
+    private func faceNorth() {
+        withAnimation(reduceMotion ? .none : .standard) {
+            viewModel.resetToNorth()
+        }
+    }
+
     private func toggleGyroMode() {
         // 無効なボタンにすると理由が伝わらないため、押せるままにして案内を出す。
         guard viewModel.isGyroMode || motionController.canEnableGyroMode else {
@@ -518,7 +596,11 @@ struct iOSStarMapView: View {
 
     private func handleGyroChange() {
         syncMotionState()
-        if !viewModel.isGyroMode {
+        if viewModel.isGyroMode {
+            didDismissMagneticNorthNotice = false
+        } else {
+            // タッチ操作で扱える仰角の範囲へ戻す（ジャイロでは真下まで向けられる）。
+            viewModel.viewAltitude = max(viewModel.viewAltitude, StarMapLayout.minimumTouchAltitude)
             stopMotion()
             disableCameraBackground(clearNotice: true)
         }

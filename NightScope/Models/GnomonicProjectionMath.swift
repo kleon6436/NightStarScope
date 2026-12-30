@@ -170,6 +170,32 @@ struct GnomonicProjectionMath {
         )
     }
 
+    // MARK: - Near Plane
+
+    /// 投影できる方向の下限（視線方向との内積）。`projectPoint` と同じ値。
+    static let minimumProjectableDot = 0.1
+
+    /// 線分のうち投影できる側（視線方向との内積が下限を超える部分）だけを返す。全体が後ろ側なら nil。
+    /// 心射図法では大円が直線に写るため、弦の上で切り詰めた点を投影しても同じ直線に載る。
+    static func clippedToNearPlane(
+        start: (x: Double, y: Double, z: Double),
+        end: (x: Double, y: Double, z: Double),
+        forward: (x: Double, y: Double, z: Double),
+        minimumDot: Double = minimumProjectableDot + 1e-3
+    ) -> (start: (x: Double, y: Double, z: Double), end: (x: Double, y: Double, z: Double))? {
+        let startDot = forward.x * start.x + forward.y * start.y + forward.z * start.z
+        let endDot = forward.x * end.x + forward.y * end.y + forward.z * end.z
+        if startDot >= minimumDot, endDot >= minimumDot { return (start, end) }
+        guard startDot >= minimumDot || endDot >= minimumDot else { return nil }
+        let t = (minimumDot - startDot) / (endDot - startDot)
+        let cut = (
+            x: start.x + (end.x - start.x) * t,
+            y: start.y + (end.y - start.y) * t,
+            z: start.z + (end.z - start.z) * t
+        )
+        return startDot >= minimumDot ? (start, cut) : (cut, end)
+    }
+
     // MARK: - Horizon
 
     static func horizonLineCoefficients(

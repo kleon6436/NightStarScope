@@ -108,8 +108,9 @@ struct StarMapMotionPose: Equatable {
         return normalized > 180 ? normalized - 360 : normalized
     }
 
+    /// 端末を下へ向けたときも実際の向きどおりに描く（カメラ背景と星図がずれないようにする）ため、真下まで許す。
     private static func clampedAltitude(_ altitude: Double) -> Double {
-        clamp(altitude, min: -10, max: 90)
+        clamp(altitude, min: -90, max: 90)
     }
 
     private static func clamp(_ value: Double, min minimum: Double, max maximum: Double) -> Double {
@@ -215,6 +216,27 @@ struct StarMapMotionVectors {
     /// 平滑化済みベクトルから求めた方位・仰角・ロール。
     var pose: StarMapMotionPose {
         StarMapMotionPose.make(forward: forward, screenUp: screenUp)
+    }
+
+    /// 端末が向いている水平方向の方位角（度）。コンパスの補正に使う。
+    /// 視線方向の方位は、端末を水平に寝かせる（視線が真下・真上を向く）と定まらなくなる。
+    /// そのときは画面の上方向が水平面内で向きを示すため、両方を合わせた水平ベクトルから求める。
+    /// 仰角 a のとき、視線の水平成分は長さ cos a、画面上方向の水平成分は長さ |sin a| で、
+    /// 見上げているときは逆向き、見下ろしているときは同じ向きになる。
+    var headingAzimuth: Double {
+        let east = forward.east - forward.up * screenUp.east
+        let north = forward.north - forward.up * screenUp.north
+        guard hypot(east, north) > 1e-9 else { return pose.azimuth }
+        return StarMapMotionPose.normalizedAzimuth(atan2(east, north) * 180 / .pi)
+    }
+
+    /// 磁気偏角（度）を前回の適用値から新しい値へ少しずつ近づける。
+    /// 偏角は方位の測定値どうしの差で、届くたびに揺れる。そのまま足すと星図が小刻みに震える。
+    static func smoothedDeclination(previous: Double?, target: Double, factor: Double = 0.1) -> Double {
+        let signedTarget = StarMapMotionPose.normalizedRoll(target)
+        guard let previous else { return signedTarget }
+        let delta = StarMapMotionPose.normalizedRoll(signedTarget - previous)
+        return StarMapMotionPose.normalizedRoll(previous + delta * factor)
     }
 
     /// 前回値へ向けてベクトルを補間する。動きが大きいときは追従を速める。

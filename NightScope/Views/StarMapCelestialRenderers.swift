@@ -19,6 +19,7 @@ extension StarMapCanvasView {
                   magnitude: Double, isDark: Bool, precomputedColor: Color,
                   altitude: Double = 90,
                   moonBrightness: Double = 0,
+                  twilightLimitingMagnitude: Double = .infinity,
                   scintillationTime: Double = 0,
                   starRA: Double = 0) {
         let color = precomputedColor
@@ -29,21 +30,25 @@ extension StarMapCanvasView {
             isDark: isDark, time: scintillationTime
         )
 
-        let finalOpacity = StarMapStarStyle.coreOpacity(
-            magnitude: magnitude, isDark: isDark, altitude: altitude, moonBrightness: moonBrightness
-        ) * scintillation
+        let coreOpacity = StarMapStarStyle.coreOpacity(
+            magnitude: magnitude, isDark: isDark, altitude: altitude, moonBrightness: moonBrightness,
+            twilightLimitingMagnitude: twilightLimitingMagnitude
+        )
+        guard coreOpacity > 0 else { return }
+        let finalOpacity = coreOpacity * scintillation
 
         let rect = CGRect(x: point.x - radius, y: point.y - radius,
                           width: radius * 2, height: radius * 2)
         ctx.fill(Circle().path(in: rect),
-                 with: .color(color.opacity(finalOpacity)))
+                 with: .color(color.opacity(min(1, finalOpacity))))
 
+        // グローは本体の濃さに比例させ、薄明や地平線近くで本体より目立たないようにする。
         if magnitude < StarMapStarStyle.glowMagnitudeLimit {
             let glowR = radius * 3.0
             let glowRect = CGRect(x: point.x - glowR, y: point.y - glowR,
                                   width: glowR * 2, height: glowR * 2)
             ctx.fill(Circle().path(in: glowRect),
-                     with: .color(color.opacity(0.12 * (isDark ? 1 : 0.3) * scintillation)))
+                     with: .color(color.opacity(StarMapStarStyle.innerGlowOpacity * finalOpacity)))
         }
 
         if magnitude < StarMapStarStyle.outerGlowMagnitudeLimit {
@@ -51,7 +56,7 @@ extension StarMapCanvasView {
             let outerRect = CGRect(x: point.x - outerGlowR, y: point.y - outerGlowR,
                                    width: outerGlowR * 2, height: outerGlowR * 2)
             ctx.fill(Circle().path(in: outerRect),
-                     with: .color(color.opacity(0.04 * (isDark ? 1 : 0.2) * scintillation)))
+                     with: .color(color.opacity(StarMapStarStyle.outerGlowOpacity * finalOpacity)))
         }
     }
 
@@ -62,6 +67,8 @@ extension StarMapCanvasView {
                                starField: StarMapComputation.StarField,
                                isDark: Bool,
                                moonBrightness: Double,
+                               twilightLimitingMagnitude: Double = .infinity,
+                               limitingMagnitude: Double = .infinity,
                                canvasSize: CGSize,
                                projector: GnomonicProjectionMath.EquatorialProjector) {
         var batches: [Int: Path] = [:]
@@ -70,6 +77,8 @@ extension StarMapCanvasView {
         let colorBuckets = geometry.colorBuckets
         starField.forEachProjectedStar(in: starField.faintCatalogIndices, projector: projector) { index, sinAltitude, point in
             let magnitude = magnitudes[index]
+            // 広角では星が密集して面のように見えるため、視野に応じた限界等級より暗い星は省く。
+            guard magnitude <= limitingMagnitude else { return }
             // 地平線近くの暗い星をスキップ
             if sinAltitude < StarMapStarStyle.sinFaintStarCutoffAltitude && magnitude > 6.0 { return }
             let opacityLevel = StarMapStarStyle.quantizedOpacityLevel(
@@ -77,7 +86,8 @@ extension StarMapCanvasView {
                     magnitude: magnitude,
                     isDark: isDark,
                     extinction: StarMapStarStyle.extinction(sinAltitude: sinAltitude),
-                    moonBrightness: moonBrightness
+                    moonBrightness: moonBrightness,
+                    twilightLimitingMagnitude: twilightLimitingMagnitude
                 )
             )
             guard opacityLevel > 0 else { return }
@@ -97,15 +107,46 @@ extension StarMapCanvasView {
         }
     }
 
-    /// ラベルは天体の右へ左端をそろえて置く。中央ぞろえだと長い名前ほど天体に被る。
-    func drawStarLabel(ctx: GraphicsContext, at point: CGPoint, name: String,
-                       fontSize: CGFloat, tone: StarMapLabelTone) {
+    /// 天体の横に置くラベルの位置。右に収まれば右、収まらなければ左へ置く。
+    /// どちらにも収まらない（天体が画面の端や外にある）ときは nil を返し、途中で切れた名前を出さない。
+    nonisolated static func sideLabelPlacement(
+        for point: CGPoint,
+        objectRadius: Double,
+        labelSize: CGSize,
+        canvasSize: CGSize,
+        verticalOffset: Double = 4
+    ) -> (origin: CGPoint, bounds: CGRect)? {
+        let gap = objectRadius + Double(StarMapLayout.labelGap)
+        let top = point.y + verticalOffset - labelSize.height / 2
+        guard top >= 0, top + labelSize.height <= canvasSize.height else { return nil }
+        let rightBounds = CGRect(x: point.x + gap, y: top, width: labelSize.width, height: labelSize.height)
+        if rightBounds.minX >= 0, rightBounds.maxX <= canvasSize.width {
+            return (rightBounds.origin, rightBounds)
+        }
+        let leftBounds = CGRect(x: point.x - gap - labelSize.width, y: top,
+                                width: labelSize.width, height: labelSize.height)
+        if leftBounds.minX >= 0, leftBounds.maxX <= canvasSize.width {
+            return (leftBounds.origin, leftBounds)
+        }
+        return nil
+    }
+
+    /// 天体の横にラベルを描き、描いた範囲を返す（星座名の重なり回避に使う）。収まらなければ描かずに nil。
+    @discardableResult
+    func drawSideLabel(ctx: GraphicsContext, text: String, at point: CGPoint, objectRadius: Double,
+                       fontSize: CGFloat, weight: Font.Weight = .regular, color: Color,
+                       canvasSize: CGSize) -> CGRect? {
+        let labelSize = ConstellationLabelLayoutEngine.estimateLabelSize(text: text, fontSize: Double(fontSize))
+        guard let placement = Self.sideLabelPlacement(
+            for: point, objectRadius: objectRadius, labelSize: labelSize, canvasSize: canvasSize
+        ) else { return nil }
         ctx.draw(
-            Text(name)
-                .font(.system(size: fontSize - StarMapLayout.secondaryLabelFontSizeReduction))
-                .foregroundColor(tone.starLabelColor),
-            at: CGPoint(x: point.x + StarMapLayout.labelGap + 2, y: point.y + 5),
-            anchor: .leading)
+            Text(text)
+                .font(.system(size: fontSize, weight: weight))
+                .foregroundColor(color),
+            at: placement.origin,
+            anchor: .topLeading)
+        return placement.bounds
     }
 
     /// 選択中の天体を囲むリング。暗い縁取りを重ね、明るい空や月の上でも見分けられるようにする。
@@ -135,9 +176,17 @@ extension StarMapCanvasView {
     /// 月を描く。`brightLimbScreenAngle`（画面座標で輝面が向く角度, rad）が nil の場合は
     /// 従来どおり満ちていく月は右、欠けていく月は左を光らせる。
     func drawMoon(ctx: GraphicsContext, at point: CGPoint, phase: Double, brightLimbScreenAngle: Double? = nil) {
-        let radius: Double = 10
+        let radius = StarMapLayout.moonRadius
         let rect = CGRect(x: point.x - radius, y: point.y - radius,
                           width: radius * 2, height: radius * 2)
+        // 月明かりのにじみ。輝面比が大きいほど広く明るい。本体より先に描いて欠け際の暗部を保つ。
+        let illumination = MoonPhase.illumination(phase: phase)
+        for halo in StarMapLayout.moonHalos {
+            let haloRadius = radius * halo.radiusScale
+            ctx.fill(Circle().path(in: CGRect(x: point.x - haloRadius, y: point.y - haloRadius,
+                                              width: haloRadius * 2, height: haloRadius * 2)),
+                     with: .color(.white.opacity(halo.opacity * max(0.15, illumination))))
+        }
         // 欠け際の暗部（地球照程度にうっすら見せる）
         ctx.fill(Circle().path(in: rect), with: .color(Self.moonShadowColor))
 
@@ -157,11 +206,6 @@ extension StarMapCanvasView {
             ctx.fill(litPath, with: .color(Self.moonLitColor))
         }
 
-        let glowR = radius * 1.8
-        let glowOpacity = 0.06 * max(0.2, MoonPhase.illumination(phase: phase))
-        ctx.fill(Circle().path(in: CGRect(x: point.x - glowR, y: point.y - glowR,
-                                           width: glowR * 2, height: glowR * 2)),
-                 with: .color(.white.opacity(glowOpacity)))
     }
 
     /// 月の輝面が画面上で向く角度 (rad, 画面座標: +x から +y（下）方向へ測る) を返す。
@@ -224,20 +268,22 @@ extension StarMapCanvasView {
         }
     }
 
-    func drawPlanet(ctx: GraphicsContext, at point: CGPoint, planet: PlanetPosition,
-                    fontSize: CGFloat, tone: StarMapLabelTone) {
-        let color = planetColor(name: planet.name)
-        // magnitude → radius (bigger = brighter)
-        let mag    = max(-5.5, min(3.0, planet.magnitude))
-        let radius = max(2.0, 8.0 - (mag + 2.0) * (5.0 / 5.0))
+    /// 惑星の等級から描画半径を求める（明るいほど大きい）。
+    nonisolated static func planetRadius(magnitude: Double) -> Double {
+        let mag = max(-5.5, min(3.0, magnitude))
+        return max(2.0, 8.0 - (mag + 2.0))
+    }
 
-        // Core disk
-        let rect = CGRect(x: point.x - radius, y: point.y - radius,
-                          width: radius * 2, height: radius * 2)
-        ctx.fill(Circle().path(in: rect), with: .color(color.opacity(0.95)))
+    /// 惑星を描き、名前を描いた範囲を返す。`showsLabel` が false か、名前が画面に収まらなければ nil。
+    @discardableResult
+    func drawPlanet(ctx: GraphicsContext, at point: CGPoint, planet: PlanetPosition,
+                    fontSize: CGFloat, tone: StarMapLabelTone,
+                    canvasSize: CGSize, showsLabel: Bool = true) -> CGRect? {
+        let color = planetColor(name: planet.name)
+        let radius = Self.planetRadius(magnitude: planet.magnitude)
 
         // Glow for bright planets
-        if mag < 0 {
+        if planet.magnitude < 0 {
             let gr = radius * 3.5
             ctx.fill(
                 Circle().path(in: CGRect(x: point.x - gr, y: point.y - gr,
@@ -245,21 +291,25 @@ extension StarMapCanvasView {
                 with: .color(color.opacity(0.15)))
         }
 
-        // Label
-        ctx.draw(
-            Text(planet.localizedName)
-                .font(.system(size: fontSize))
-                .foregroundColor(tone.planetLabelColor(base: color)),
-            at: CGPoint(x: point.x + radius + StarMapLayout.labelGap, y: point.y + 4),
-            anchor: .leading)
+        // Core disk
+        let rect = CGRect(x: point.x - radius, y: point.y - radius,
+                          width: radius * 2, height: radius * 2)
+        ctx.fill(Circle().path(in: rect), with: .color(color.opacity(0.95)))
+
+        guard showsLabel else { return nil }
+        return drawSideLabel(ctx: ctx, text: planet.localizedName, at: point, objectRadius: radius,
+                             fontSize: fontSize, color: tone.planetLabelColor(base: color),
+                             canvasSize: canvasSize)
     }
 
     // MARK: Meteor Shower Radiant
 
+    /// 放射点を描き、名前を描いた範囲を返す。`showsLabel` が false か、名前が画面に収まらなければ nil。
+    @discardableResult
     func drawMeteorShowerRadiant(ctx: GraphicsContext, at point: CGPoint, shower: MeteorShower,
-                                 fontSize: CGFloat) {
+                                 fontSize: CGFloat, canvasSize: CGSize, showsLabel: Bool = true) -> CGRect? {
         let color = StarMapPalette.meteorAccent
-        let radius: CGFloat = 10
+        let radius = StarMapLayout.meteorRadiantRadius
         // 放射アイコン（円 + 矢印風の短線）
         let circleRect = CGRect(x: point.x - radius, y: point.y - radius,
                                 width: radius * 2, height: radius * 2)
@@ -279,14 +329,12 @@ extension StarMapCanvasView {
                                      y: point.y + dy * (radius + 7)))
             ctx.stroke(ray, with: .color(color.opacity(0.6)), lineWidth: 1)
         }
-        // ラベル
-        ctx.draw(
-            Text(shower.localizedName)
-                .font(.system(size: fontSize - StarMapLayout.secondaryLabelFontSizeReduction, weight: .medium))
-                .foregroundColor(color.opacity(0.85)),
-            // 放射線の先端（radius + 7）より外へ置く。
-            at: CGPoint(x: point.x + radius + 7 + StarMapLayout.labelGap, y: point.y + 4),
-            anchor: .leading)
+        guard showsLabel else { return nil }
+        // 放射線の先端より外へ置く。
+        return drawSideLabel(ctx: ctx, text: shower.localizedName, at: point,
+                             objectRadius: StarMapLayout.meteorRadiantExtent,
+                             fontSize: fontSize - StarMapLayout.secondaryLabelFontSizeReduction,
+                             weight: .medium, color: color.opacity(0.85), canvasSize: canvasSize)
     }
 
     // MARK: - Gnomonic Milky Way Band
@@ -294,7 +342,8 @@ extension StarMapCanvasView {
     /// 天の川バンドを心射図法に描画する。
     /// 各バンドポイント間をトラペゾイドスラブで塗りつぶす。
     func drawGnomonicMilkyWayBand(ctx: GraphicsContext,
-                                   project: (Double, Double) -> CGPoint?) {
+                                   canvasSize: CGSize,
+                                   project: (MilkyWayBandPoint.Direction) -> CGPoint?) {
         let bandPoints = viewModel.milkyWayBandPoints
         guard bandPoints.count > 1 else { return }
 
@@ -327,20 +376,16 @@ extension StarMapCanvasView {
                     ) * 180 / .pi
                     guard abs(azDiff) < 40 else { continue }
 
-                    let a0 = bp0.alt * .pi / 180
-                    let z0 = bp0.az * .pi / 180
-                    let h0 = bp0.halfH * .pi / 180 * layer.widthScale
-                    let a1 = bp1.alt * .pi / 180
-                    let z1 = bp1.az * .pi / 180
-                    let h1 = bp1.halfH * .pi / 180 * layer.widthScale
+                    // 帯の端は銀緯 ±幅の点そのものを投影する。同じ方位で高度だけずらすと、
+                    // 銀河面が地平線に対して立つ向き（夏の南天など）で幅が潰れる。
+                    guard let p0Top = project(bp0.edge(bp0.upper, widthScale: layer.widthScale)),
+                          let p0Bot = project(bp0.edge(bp0.lower, widthScale: layer.widthScale)),
+                          let p1Top = project(bp1.edge(bp1.upper, widthScale: layer.widthScale)),
+                          let p1Bot = project(bp1.edge(bp1.lower, widthScale: layer.widthScale)) else { continue }
 
-                    guard let p0Top = project(a0 + h0, z0),
-                          let p0Bot = project(a0 - h0, z0),
-                          let p1Top = project(a1 + h1, z1),
-                          let p1Bot = project(a1 - h1, z1) else { continue }
-
-                    // スクリーン上の大きなジャンプをスキップ（投影の不連続対策）
-                    let maxJump: Double = 800
+                    // スクリーン上の大きなジャンプをスキップ（投影の不連続対策）。
+                    // 大きな画面で狭い視野にすると 1 区間が長くなるため、画面寸法より小さくはしない。
+                    let maxJump = max(800, canvasSize.width, canvasSize.height)
                     guard abs(p0Top.x - p1Top.x) < maxJump,
                           abs(p0Top.y - p1Top.y) < maxJump,
                           abs(p0Bot.x - p1Bot.x) < maxJump,
@@ -383,12 +428,15 @@ extension StarMapCanvasView {
                                         project: (Double, Double) -> CGPoint?,
                                         centerAz: Double, fov: Double,
                                         size: CGSize,
-                                        terrain: TerrainProfile) {
+                                        terrain: TerrainProfile,
+                                        groundPath: Path? = nil) {
         let sweepRange = max(fov * 1.5, 90.0)
         let steps = 120
 
         var ridgePoints: [CGPoint] = []
+        var horizonPoints: [CGPoint] = []
         ridgePoints.reserveCapacity(steps + 1)
+        horizonPoints.reserveCapacity(steps + 1)
 
         for i in 0...steps {
             let fraction = Double(i) / Double(steps)
@@ -400,29 +448,35 @@ extension StarMapCanvasView {
             let altRad = max(hAngle, 0) * .pi / 180
             let azRad = (centerAz + (fraction - 0.5) * sweepRange) * .pi / 180
 
-            if let pt = project(altRad, azRad) {
+            if let pt = project(altRad, azRad), let horizonPoint = project(0, azRad) {
                 guard pt.x > -200 && pt.x < size.width + 200 &&
                       pt.y > -200 && pt.y < size.height + 200 else { continue }
                 ridgePoints.append(pt)
+                horizonPoints.append(horizonPoint)
             }
         }
 
         guard ridgePoints.count > 1 else { return }
 
+        // 稜線と、同じ方位の地平線（高度 0°）の間を塗る。画面下端へ垂直に閉じると、
+        // ジャイロで端末を傾けたとき（地面が画面の下にない）に空の側まで塗ってしまう。
         var path = Path()
         path.move(to: ridgePoints[0])
         for i in 1..<ridgePoints.count {
             path.addLine(to: ridgePoints[i])
         }
-        path.addLine(to: CGPoint(x: ridgePoints[ridgePoints.count - 1].x, y: size.height + 10))
-        path.addLine(to: CGPoint(x: ridgePoints[0].x, y: size.height + 10))
+        for point in horizonPoints.reversed() {
+            path.addLine(to: point)
+        }
         path.closeSubpath()
-        ctx.fill(
-            path,
-            with: .color(
-                horizonOverlayStyle.terrainFillColor.opacity(horizonOverlayStyle.terrainFillOpacity)
-            )
+        let fill = GraphicsContext.Shading.color(
+            horizonOverlayStyle.terrainFillColor.opacity(horizonOverlayStyle.terrainFillOpacity)
         )
+        ctx.fill(path, with: fill)
+        // 地平線より下は地面の半平面ごと地形の色で覆う（傾きに追従する）。
+        if let groundPath {
+            ctx.fill(groundPath, with: fill)
+        }
 
         var ridgePath = Path()
         ridgePath.move(to: ridgePoints[0])

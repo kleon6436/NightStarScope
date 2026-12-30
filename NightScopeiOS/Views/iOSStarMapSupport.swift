@@ -37,6 +37,8 @@ struct iOSStarMapHeaderOverlay: View {
     let onOpenDisplaySettings: () -> Void
     let onToggleCameraBackground: () -> Void
     let onToggleGyroMode: () -> Void
+    /// 視点を北向きへ戻す。タッチ操作のときだけボタンを出す（ジャイロ操作中は端末の向きが視点になる）。
+    let onFaceNorth: () -> Void
     let onOpenSettings: () -> Void
     /// 表示中の案内をユーザーが閉じられるときに渡す。nil なら閉じるボタンを出さない。
     var onDismissNotice: (() -> Void)? = nil
@@ -62,6 +64,9 @@ struct iOSStarMapHeaderOverlay: View {
             } trailing: {
                 GlassEffectContainer {
                     HStack(spacing: Spacing.xs) {
+                        if !controlState.isGyroMode {
+                            faceNorthButton
+                        }
                         displaySettingsButton
                         cameraBackgroundButton
                         gyroToggleButton
@@ -92,6 +97,17 @@ struct iOSStarMapHeaderOverlay: View {
         .lineLimit(1)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L10n.format("地形データ状態: %@", controlState.terrainFetchState.statusText))
+    }
+
+    private var faceNorthButton: some View {
+        Button(action: onFaceNorth) {
+            Image(systemName: "location.north.line")
+                .iOSHeaderButtonGlyph()
+        }
+        .iOSHeaderGlassButtonStyle()
+        .help(L10n.tr("北を向く"))
+        .accessibilityLabel(L10n.tr("北を向く"))
+        .accessibilityHint(L10n.tr("視点を北向きに戻します"))
     }
 
     private var displaySettingsButton: some View {
@@ -286,6 +302,16 @@ struct CameraNotice: Equatable {
         showsSettingsButton: false
     )
 
+    static let magneticNorthFallback = CameraNotice(
+        symbolName: "location.slash",
+        title: L10n.tr("磁北を基準に表示しています"),
+        message: L10n.format(
+            "位置情報を利用できないため、星図の方位が真北から数度ずれることがあります。設定から %@ の位置情報を許可すると真北に合います。",
+            AppDisplayName.current
+        ),
+        showsSettingsButton: true
+    )
+
     static func cameraUnexpectedFailure(_ message: String) -> CameraNotice {
         CameraNotice(
             symbolName: "exclamationmark.triangle.fill",
@@ -323,6 +349,10 @@ final class StarMapMotionController: NSObject {
     /// `xMagneticNorthZVertical` 使用時の磁気偏角（真北 − 磁気北、度）。
     /// `xTrueNorthZVertical` では CoreMotion が WMM 補正済みのため不要。
     @ObservationIgnored private var latestMagneticDeclination: Double?
+    /// 姿勢へ実際に足している磁気偏角。最新値へ少しずつ近づける。
+    @ObservationIgnored private var appliedMagneticDeclination: Double?
+    /// 位置情報を使えず、磁北基準のまま（真北への補正なし）で姿勢を出しているか。
+    private(set) var isUsingUncorrectedMagneticNorth = false
 
     /// 最新の方位角（平滑化済み・磁気偏角補正済み・ユーザーオフセット未適用）。キャリブレーション UI が参照する。
     /// 45 Hz で変わるため、キャリブレーション UI の表示中だけ配信する（星空画面全体の再描画を避ける）。
@@ -435,6 +465,11 @@ final class StarMapMotionController: NSObject {
         let fallbackFrames = Array(referenceFrames.dropFirst())
 
         lastVectors = nil
+        // 位置情報が無いと CLHeading の真北方位も得られず、磁気偏角を補正できない。
+        let isUncorrected = referenceFrame == .xMagneticNorthZVertical && !isLocationAuthorized
+        if isUsingUncorrectedMagneticNorth != isUncorrected {
+            isUsingUncorrectedMagneticNorth = isUncorrected
+        }
 
         // xMagneticNorthZVertical 使用時のみ CLHeading で磁気偏角を補正する。
         // xTrueNorthZVertical は CoreMotion が WMM 補正済みのため CLHeading 不要。
@@ -483,10 +518,16 @@ final class StarMapMotionController: NSObject {
             // xMagneticNorthZVertical 使用時のみ磁気偏角を加算して真北基準に補正する。
             // 鉛直軸まわりの回転なのでロールはそのまま保たれる。
             let correctedPose: StarMapMotionPose
+            var appliedDeclination = 0.0
             if referenceFrame == .xMagneticNorthZVertical,
                let declination = self.latestMagneticDeclination {
+                let smoothedDeclination = StarMapMotionVectors.smoothedDeclination(
+                    previous: self.appliedMagneticDeclination, target: declination
+                )
+                self.appliedMagneticDeclination = smoothedDeclination
+                appliedDeclination = smoothedDeclination
                 correctedPose = StarMapMotionPose(
-                    azimuth: smoothedPose.azimuth + declination,
+                    azimuth: smoothedPose.azimuth + smoothedDeclination,
                     altitude: smoothedPose.altitude,
                     roll: smoothedPose.roll
                 )
@@ -494,9 +535,13 @@ final class StarMapMotionController: NSObject {
                 correctedPose = smoothedPose
             }
 
-            self.latestCalibrationAzimuth = correctedPose.azimuth
+            // 補正用の方位は端末を水平に寝かせても安定する向きを使う（視線の方位は真下を向くと定まらない）。
+            let calibrationAzimuth = StarMapMotionPose.normalizedAzimuth(
+                smoothedVectors.headingAzimuth + appliedDeclination
+            )
+            self.latestCalibrationAzimuth = calibrationAzimuth
             if self.isPublishingCalibrationAzimuth {
-                self.calibrationAzimuth = correctedPose.azimuth
+                self.calibrationAzimuth = calibrationAzimuth
             }
             if !self.isMotionActive { self.isMotionActive = true }
             onPoseUpdate(correctedPose)
@@ -512,6 +557,8 @@ final class StarMapMotionController: NSObject {
         headingManagerIfCreated?.stopUpdatingHeading()
         lastVectors = nil
         latestMagneticDeclination = nil
+        appliedMagneticDeclination = nil
+        if isUsingUncorrectedMagneticNorth { isUsingUncorrectedMagneticNorth = false }
         isMotionActive = false
         headingAccuracy = nil
         // calibrationAzimuth はリセットしない。次回 start() 後の最初のコールバックで isMotionActive が

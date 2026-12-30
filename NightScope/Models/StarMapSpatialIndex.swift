@@ -35,6 +35,15 @@ struct StarMapSpatialIndex {
         }
     }
 
+    /// 等級 1 つぶんを何 pt の距離として扱うか。
+    static let magnitudePenaltyPerMagnitude: CGFloat = 2.5
+
+    /// 距離に上乗せする等級ぶんの不利（pt）。0 等より明るい星は 0。
+    static func magnitudePenalty(_ magnitude: Double) -> CGFloat {
+        CGFloat(max(0, magnitude)) * magnitudePenaltyPerMagnitude
+    }
+
+    /// 閾値以内で、距離と明るさから最もふさわしい星を返す。
     func nearest(to tapPoint: CGPoint, threshold: CGFloat) -> StarPosition? {
         let cellW = canvasSize.width  / Double(cellCount)
         let cellH = canvasSize.height / Double(cellCount)
@@ -45,7 +54,7 @@ struct StarMapSpatialIndex {
         let rowMax = min(cellCount - 1, Int((tapPoint.y + threshold) / cellH))
 
         var best: StarPosition? = nil
-        var bestDist: CGFloat = threshold
+        var bestScore: CGFloat = .infinity
 
         for row in rowMin...rowMax {
             for col in colMin...colMax {
@@ -53,8 +62,11 @@ struct StarMapSpatialIndex {
                     let dx = entry.screenPoint.x - tapPoint.x
                     let dy = entry.screenPoint.y - tapPoint.y
                     let dist = sqrt(dx * dx + dy * dy)
-                    if dist < bestDist {
-                        bestDist = dist
+                    guard dist < threshold else { continue }
+                    // 暗い星ほど不利にし、明るい星のすぐ隣にある暗い星へ選択が吸われないようにする。
+                    let score = dist + Self.magnitudePenalty(entry.position.star.magnitude)
+                    if score < bestScore {
+                        bestScore = score
                         best = entry.position
                     }
                 }

@@ -24,6 +24,28 @@ enum StarMapLayout {
     /// タップ/クリックで天体を選択できる距離（pt）。
     static let selectionHitRadius: CGFloat = 25
     static let selectionRingRadius: CGFloat = 14
+    /// タッチ・マウス操作で向けられる仰角の下限（度）。`GnomonicProjectionMath.adjustedCenter` と同じ値。
+    static let minimumTouchAltitude: Double = -10
+    /// 月の描画半径（pt）。
+    static let moonRadius: Double = 12
+    /// 月明かりのにじみ（半径は月の半径に対する倍率、不透明度は満月時の値）。外側から描く。
+    static let moonHalos: [(radiusScale: Double, opacity: Double)] = [(3.2, 0.035), (2.1, 0.06), (1.45, 0.10)]
+    /// 流星群放射点の円の半径（pt）。
+    static let meteorRadiantRadius: CGFloat = 10
+    /// 放射点の中心から放射線の先端までの距離（pt）。
+    static let meteorRadiantExtent: Double = 17
+    /// 星座名を画面外の星座に付けないための余白（pt）。星座の中心がこれより外にあれば名前を出さない。
+    static let constellationLabelAnchorMargin: Double = 24
+    /// ドラッグを離したあとの慣性で進む距離の上限（pt）。
+    static let dragInertiaMaximumDistance: Double = 600
+    /// 慣性を始める最小距離（pt）。これ未満の余りは無視する。
+    static let dragInertiaMinimumDistance: Double = 24
+    /// 慣性の減速にかける時間（秒）。
+    static let dragInertiaDuration: Double = 0.7
+    /// VoiceOver の操作 1 回で動かす仰角（度）。
+    static let accessibilityAltitudeStep: Double = 15
+    /// 地平線へ向かう空のにじみが届く高度（度）。
+    static let horizonGlowAltitude: Double = 28
     /// 現在時刻に追従しているときに表示時刻を進める間隔。
     static let currentTimeFollowInterval: Duration = .seconds(30)
     /// VoiceOver の調整操作 1 回で回す方位角（度）。
@@ -84,6 +106,19 @@ enum StarMapPalette {
         )
     }
 
+    /// 地平線付近のにじみの色。空の色を少し明るくした色で、薄明のあいだは強く、夜は弱くする。
+    static func horizonGlow(sunAltitude: Double) -> (color: Color, opacity: Double) {
+        let (r, g, b) = skyBaseRGB(sunAltitude: sunAltitude)
+        // 太陽高度 -18° 以下（夜）で 0、0° 付近で 1。
+        let twilight = min(1, max(0, (sunAltitude + 18) / 18))
+        let color = Color(
+            red: min(1, r * 1.6 + 0.05 + 0.25 * twilight),
+            green: min(1, g * 1.5 + 0.06 + 0.12 * twilight),
+            blue: min(1, b * 1.35 + 0.10)
+        )
+        return (color, 0.22 + 0.33 * twilight)
+    }
+
     /// 月光による暗い星の減光係数 (1.0 = 影響なし)
     static func moonDimmingFactor(moonBrightness: Double, starMagnitude: Double) -> Double {
         guard moonBrightness > 0, starMagnitude > 3.0 else { return 1.0 }
@@ -94,8 +129,7 @@ enum StarMapPalette {
     /// 月光の総合的な明るさ (0 = 影響なし, 1 = 最大)
     static func moonBrightness(moonAltitude: Double, moonPhase: Double) -> Double {
         guard moonAltitude > 0 else { return 0 }
-        let illumination = (1.0 - cos(moonPhase * 2.0 * .pi)) / 2.0
-        return illumination * min(1, moonAltitude / 45)
+        return MoonPhase.illumination(phase: moonPhase) * min(1, moonAltitude / 45)
     }
 
     /// シンチレーション係数 (1.0 中心の微小変動)
@@ -104,7 +138,8 @@ enum StarMapPalette {
         isDark: Bool, time: Double
     ) -> Double {
         guard isDark, magnitude < 2.0 else { return 1.0 }
-        let freq = 2.5 + (starRA.truncatingRemainder(dividingBy: 7)) * 0.4
+        // 描画は 4fps に間引いているため、1 周期が十数コマになる速さに抑える（速いと段階的な点滅に見える）。
+        let freq = 0.8 + (starRA.truncatingRemainder(dividingBy: 7)) * 0.13
         let phase = starRA * 137.5
         let altFactor = altitude < 30 ? (1.5 - altitude / 60) : 1.0
         let amplitude = (2.0 - magnitude) / 2.0 * 0.15 * altFactor
@@ -222,8 +257,40 @@ enum StarMapStarStyle {
     /// ラベル付きの星を画面外として省く際の余白（ラベル文字列が星の右側へはみ出す分）。
     static let labelCullingMargin = 120.0
 
+    /// 明るい星の内側・外側のグローの濃さ（本体の不透明度に対する倍率）。
+    static let innerGlowOpacity = 0.16
+    static let outerGlowOpacity = 0.05
+
+    /// 等級から描画半径（pt）を求める。1 等星ははっきり大きく、暗い星ほど小さな点へなだらかに近づける。
     static func radius(magnitude: Double) -> Double {
-        max(0.8, 5 - (magnitude + 1.5) * (4 / 4.5))
+        0.55 + 3.6 * exp(-0.45 * (magnitude + 1.5))
+    }
+
+    /// 薄明の空で見える限界等級。空が明るいほど暗い星は見えない。天文薄明が終われば制限しない。
+    static func twilightLimitingMagnitude(sunAltitude: Double) -> Double {
+        let stops: [(altitude: Double, magnitude: Double)] = [(0, 2.5), (-6, 4.5), (-12, 6.5), (-18, 8.5)]
+        guard sunAltitude < 0 else { return stops[0].magnitude }
+        guard sunAltitude > -18 else { return .infinity }
+        for index in 1..<stops.count where sunAltitude >= stops[index].altitude {
+            let upper = stops[index - 1], lower = stops[index]
+            let t = (upper.altitude - sunAltitude) / (upper.altitude - lower.altitude)
+            return upper.magnitude + (lower.magnitude - upper.magnitude) * t
+        }
+        return .infinity
+    }
+
+    /// 限界等級の手前 `twilightFadeRange` 等級ぶんで、星をなだらかに消す。
+    static let twilightFadeRange = 1.5
+
+    static func twilightVisibility(magnitude: Double, limitingMagnitude: Double) -> Double {
+        guard limitingMagnitude.isFinite else { return 1 }
+        return min(1, max(0, (limitingMagnitude - magnitude) / twilightFadeRange))
+    }
+
+    /// 視野角に応じた限界等級。広角では暗い星が密集して面のように見えるため、広げるほど浅くする。
+    static func limitingMagnitude(fov: Double) -> Double {
+        let wideness = min(1, max(0, (fov - StarMapLayout.defaultFOV) / (StarMapLayout.maxFOV - StarMapLayout.defaultFOV)))
+        return 7.5 - 1.5 * wideness
     }
 
     /// 大気消光が始まる仰角（度）。これ以下で徐々に減光する。
@@ -244,24 +311,34 @@ enum StarMapStarStyle {
     }
 
     /// シンチレーションを除いた本体円の不透明度。
-    static func coreOpacity(magnitude: Double, isDark: Bool, altitude: Double, moonBrightness: Double) -> Double {
+    static func coreOpacity(magnitude: Double, isDark: Bool, altitude: Double, moonBrightness: Double,
+                            twilightLimitingMagnitude: Double = .infinity) -> Double {
         coreOpacity(
             magnitude: magnitude,
             isDark: isDark,
             extinction: extinction(altitude: altitude),
-            moonBrightness: moonBrightness
+            moonBrightness: moonBrightness,
+            twilightLimitingMagnitude: twilightLimitingMagnitude
         )
     }
 
+    /// 等級だけで決まる明るさ。2 等より暗い星は等級ごとに淡くし、明るい星との差で奥行きを出す。
+    static func magnitudeBrightness(_ magnitude: Double) -> Double {
+        min(1, max(0.16, 1.0 - (magnitude - 2.0) * 0.16))
+    }
+
     /// 大気消光の係数（`extinction(altitude:)` / `extinction(sinAltitude:)`）を受け取る版。
-    static func coreOpacity(magnitude: Double, isDark: Bool, extinction: Double, moonBrightness: Double) -> Double {
+    static func coreOpacity(magnitude: Double, isDark: Bool, extinction: Double, moonBrightness: Double,
+                            twilightLimitingMagnitude: Double = .infinity) -> Double {
         let opacity = isDark ? 1.0 : max(0.1, 0.3 - magnitude * 0.05)
-        let brightness = magnitude < 0 ? 1.0 : max(0.6, 1.0 - magnitude * 0.12)
         // 月光減衰: 月が明るいとき暗い星を減光
         let moonDimming = StarMapPalette.moonDimmingFactor(
             moonBrightness: moonBrightness, starMagnitude: magnitude
         )
-        return opacity * brightness * extinction * moonDimming
+        let twilight = isDark
+            ? twilightVisibility(magnitude: magnitude, limitingMagnitude: twilightLimitingMagnitude)
+            : 1
+        return opacity * magnitudeBrightness(magnitude) * extinction * moonDimming * twilight
     }
 
     /// 星の中心から描画が及ぶ最大距離（グロー込み）。

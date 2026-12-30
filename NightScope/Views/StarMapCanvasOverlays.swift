@@ -42,38 +42,14 @@ extension StarMapCanvasView {
             .accessibilityHidden(true)
         }
     }
-
-    /// ジャイロモード中の向きと仰角を示す。
-    struct GyroModeIndicatorView: View {
-        let azimuth: Double
-        let altitude: Double
-
-        var body: some View {
-            VStack {
-                HStack {
-                    Spacer()
-                    Text(L10n.format("方位 %.0f° 仰角 %.0f°", azimuth, altitude))
-                        .font(.caption2)
-                        .foregroundStyle(.white.opacity(0.85))
-                        .padding(.horizontal, Spacing.xs)
-                        .padding(.vertical, Spacing.xxs)
-                        .background(.ultraThinMaterial)
-                        .clipShape(Capsule())
-                        .padding(.trailing, Spacing.sm)
-                        .padding(.top, Spacing.sm)
-                }
-                Spacer()
-            }
-        }
-    }
 }
 
 // MARK: - Selection Info
 
-/// 選択中の天体の名前・種別・位置を示す。背景は持たず、iOS のガラスパネルや macOS のポップオーバーに載せて使う。
+/// 選択中の天体の名前・種別・位置を示す。背景は持たず、iOS のガラスパネルや macOS の星図左下のカードに載せて使う。
 struct StarMapSelectionInfoView: View {
     let object: StarMapSelectedObject
-    /// 閉じるボタンの動作。nil ならボタンを出さない（ポップオーバーなど、外側で閉じられる場合）。
+    /// 閉じるボタンの動作。nil ならボタンを出さない。
     var onClose: (() -> Void)? = nil
 
     var body: some View {
@@ -124,13 +100,15 @@ struct StarMapSelectionInfoView: View {
         if let detail = object.detail {
             parts.append(detail)
         }
-        return parts.joined(separator: " · ")
+        return parts.joined(separator: Self.inlineSeparator)
     }
 
     private var positionText: String {
-        L10n.tr("仰角") + " " + object.altitudeText + " · " + object.azimuthText
+        L10n.tr("仰角") + " " + object.altitudeText + Self.inlineSeparator + object.azimuthText
     }
 
+    /// 1 行に並べる項目の区切り。言語によらない記号で、読み上げには `accessibilityDescription` を使う。
+    private static let inlineSeparator = " · "
     private static let iconWidth: CGFloat = 28
     /// iOS のタップ領域の最小寸法。
     private static let closeButtonSize: CGFloat = 44

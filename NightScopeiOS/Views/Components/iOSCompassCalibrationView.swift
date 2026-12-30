@@ -191,7 +191,7 @@ struct iOSCompassCalibrationView: View {
             Label(L10n.tr("現在の向きで補正"), systemImage: "location.north.fill")
         }
         .disabled(!motionController.isMotionActive)
-        .accessibilityHint(L10n.tr("デバイスを真北に向けた状態でタップしてください"))
+        .accessibilityHint(L10n.tr("デバイスの上端を真北に向けた状態でタップしてください"))
     }
 
     private var resetButton: some View {
@@ -215,7 +215,7 @@ struct iOSCompassCalibrationView: View {
                 Label(L10n.tr("センサーを起動中…"), systemImage: "gyroscope")
             } else {
                 Text(
-                    L10n.tr("デバイスを真北に向けた状態で「現在の向きで補正」をタップすると、その方向を 0°（北）として補正します。")
+                    L10n.tr("デバイスを水平に持つか正面に構え、上端（背面カメラの向き）を真北に向けた状態で「現在の向きで補正」をタップすると、その方向を 0°（北）として補正します。")
                 )
             }
         }

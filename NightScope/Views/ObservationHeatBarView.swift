@@ -4,6 +4,8 @@ import SwiftUI
 struct ObservationHeatBarView: View {
     struct LegendItem: Equatable, Identifiable {
         let label: String
+        /// バーのすぐ下に並べる短い名前。
+        let shortLabel: String
         let color: Color
 
         var id: String { label }
@@ -18,6 +20,50 @@ struct ObservationHeatBarView: View {
 
     var body: some View {
         if !observationConditionTimeline.isEmpty {
+            VStack(alignment: .leading, spacing: Self.legendSpacing) {
+                bar
+                legend
+            }
+        }
+    }
+
+    private static let legendSpacing: CGFloat = 4
+    private static let legendSwatchSize: CGFloat = 6
+
+    /// 色の意味をその場で読み取れるよう、バーの下に並べる凡例。幅が足りなければ両端の意味だけを示す。
+    private var legend: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: Spacing.xs) {
+                ForEach(Self.legendItems) { item in
+                    legendEntry(item)
+                }
+            }
+            HStack(spacing: Spacing.xs) {
+                if let first = Self.legendItems.first, let last = Self.legendItems.last {
+                    legendEntry(first)
+                    Spacer(minLength: 0)
+                    legendEntry(last)
+                }
+            }
+        }
+        .font(.caption2)
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+        // 色の意味はバーの読み上げ（現在の観測条件）が言葉で伝える。
+        .accessibilityHidden(true)
+    }
+
+    private func legendEntry(_ item: LegendItem) -> some View {
+        HStack(spacing: Self.legendSpacing) {
+            Circle()
+                .fill(item.color)
+                .frame(width: Self.legendSwatchSize, height: Self.legendSwatchSize)
+            Text(item.shortLabel)
+        }
+    }
+
+    @ViewBuilder
+    private var bar: some View {
             GeometryReader { proxy in
                 // スライダー位置をバー幅へ正規化し、現在時刻の位置を重ねる。
                 let indicatorX = max(0, min(1, sliderFraction)) * proxy.size.width
@@ -63,7 +109,6 @@ struct ObservationHeatBarView: View {
                 )
             )
             .accessibilityHint(L10n.tr("色で太陽や月の影響を含む観測条件の強さを示します"))
-        }
     }
 
     private func segmentColor(for sample: StarMapObservationConditionSample) -> Color {
@@ -115,7 +160,7 @@ struct ObservationHeatBarView: View {
 
     static func moonImpactScore(moonAltitude: Double, moonPhase: Double) -> Double {
         guard moonAltitude > 0 else { return 0 }
-        let illumination = moonIllumination(for: moonPhase)
+        let illumination = MoonPhase.illumination(phase: moonPhase)
         let altitudeFactor = min(1.0, max(0.85, moonAltitude / 25.0))
         let baseImpact: Double
 
@@ -181,7 +226,7 @@ struct ObservationHeatBarView: View {
         if moonAltitude <= 0 {
             return L10n.tr("月は地平線の下です")
         }
-        switch moonIllumination(for: moonPhase) {
+        switch MoonPhase.illumination(phase: moonPhase) {
         case 0.60...:
             return L10n.tr("月明かりの影響が強い")
         case 0.30...:
@@ -191,21 +236,17 @@ struct ObservationHeatBarView: View {
         case 0.05...:
             return L10n.tr("月明かりの影響が小さい")
         default:
-            break
+            // 新月前後の細い月は空を明るくしない。高度だけを伝えても観測条件が分からないため、影響を言葉にする。
+            return L10n.tr("月明かりの影響はほぼありません")
         }
-        return L10n.format("月の高度は %.0f° です", moonAltitude)
-    }
-
-    private static func moonIllumination(for moonPhase: Double) -> Double {
-        (1.0 - cos(moonPhase * 2.0 * .pi)) / 2.0
     }
 
     static var legendItems: [LegendItem] {
         [
-            LegendItem(label: label(for: 0.0), color: color(for: 0.0)),
-            LegendItem(label: label(for: 0.2), color: color(for: 0.2)),
-            LegendItem(label: label(for: 0.5), color: color(for: 0.5)),
-            LegendItem(label: label(for: 0.8), color: color(for: 0.8))
+            LegendItem(label: label(for: 0.0), shortLabel: L10n.tr("良い"), color: color(for: 0.0)),
+            LegendItem(label: label(for: 0.2), shortLabel: L10n.tr("まずまず"), color: color(for: 0.2)),
+            LegendItem(label: label(for: 0.5), shortLabel: L10n.tr("注意"), color: color(for: 0.5)),
+            LegendItem(label: label(for: 0.8), shortLabel: L10n.tr("厳しい"), color: color(for: 0.8))
         ]
     }
 

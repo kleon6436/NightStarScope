@@ -5,16 +5,18 @@ import SwiftUI
 /// BV 色指数から恒星の見た目の色を近似する。
 func starColorForBV(_ bvIndex: Double?) -> Color {
     guard let bv = bvIndex else { return .white }
+    // 実際の恒星色より彩度を抑えている。画面上では小さな点の集まりになるため、
+    // 色を強くすると橙や赤の点ばかりが目立ち、明るさの差（奥行き）が読み取りにくくなる。
     let table: [(bv: Double, r: Double, g: Double, b: Double)] = [
-        (-0.40, 0.55, 0.65, 1.00),
-        (-0.20, 0.70, 0.80, 1.00),
-        (0.00, 0.90, 0.92, 1.00),
+        (-0.40, 0.70, 0.78, 1.00),
+        (-0.20, 0.81, 0.87, 1.00),
+        (0.00, 0.93, 0.95, 1.00),
         (0.15, 1.00, 1.00, 1.00),
-        (0.40, 1.00, 0.96, 0.85),
-        (0.65, 1.00, 0.88, 0.65),
-        (1.00, 1.00, 0.75, 0.45),
-        (1.40, 1.00, 0.58, 0.30),
-        (2.00, 1.00, 0.40, 0.20),
+        (0.40, 1.00, 0.98, 0.92),
+        (0.65, 1.00, 0.94, 0.82),
+        (1.00, 1.00, 0.87, 0.70),
+        (1.40, 1.00, 0.78, 0.58),
+        (2.00, 1.00, 0.68, 0.50),
     ]
     guard let first = table.first, let last = table.last else { return .white }
     if bv <= first.bv { return Color(red: first.r, green: first.g, blue: first.b) }
@@ -46,10 +48,48 @@ struct StarPosition {
 
 /// 銀河面の帯を描くためのサンプル点。
 struct MilkyWayBandPoint: Sendable {
+    /// 地平直交座標（x=東, y=北, z=天頂）の単位ベクトル。
+    typealias Direction = (x: Double, y: Double, z: Double)
+
     let az: Double
     let alt: Double
+    /// 帯の上下端の高度差の半分（度）。帯の向きによらない目安値で、描画には `upper` / `lower` を使う。
     let halfH: Double
     let li: Double
+    /// 銀河面上の点（銀緯 0°）の方向。
+    let center: Direction
+    /// 帯の両端（銀緯 ±幅）の方向。帯が地平線に対して立っていても幅が潰れないよう、端の点そのものを持つ。
+    let upper: Direction
+    let lower: Direction
+
+    init(az: Double, alt: Double, halfH: Double, li: Double, upper: Direction? = nil, lower: Direction? = nil) {
+        self.az = az
+        self.alt = alt
+        self.halfH = halfH
+        self.li = li
+        let center = Self.direction(altitude: alt, azimuth: az)
+        self.center = center
+        // 端点が渡されないとき（テストなど）は、同じ方位で高度を ±halfH ずらした点で代用する。
+        self.upper = upper ?? Self.direction(altitude: alt + halfH, azimuth: az)
+        self.lower = lower ?? Self.direction(altitude: alt - halfH, azimuth: az)
+    }
+
+    /// 高度・方位角（度）を地平直交座標の単位ベクトルへ変換する。
+    static func direction(altitude: Double, azimuth: Double) -> Direction {
+        let alt = altitude * .pi / 180
+        let az = azimuth * .pi / 180
+        return (cos(alt) * sin(az), cos(alt) * cos(az), sin(alt))
+    }
+
+    /// 帯の中心から端へ向かう方向を `widthScale` 倍した点（単位ベクトル）。1 で端そのもの。
+    func edge(_ end: Direction, widthScale: Double) -> Direction {
+        let x = center.x + (end.x - center.x) * widthScale
+        let y = center.y + (end.y - center.y) * widthScale
+        let z = center.z + (end.z - center.z) * widthScale
+        let length = (x * x + y * y + z * z).squareRoot()
+        guard length > 1e-10 else { return center }
+        return (x / length, y / length, z / length)
+    }
 }
 
 /// 星座線の 2 点を地平直交座標（x=東, y=北, z=天頂の単位ベクトル）へ変換した結果。
@@ -148,5 +188,15 @@ struct StarMapSelectedObject: Identifiable, Equatable, Sendable {
             parts.append(detail)
         }
         return parts.joined(separator: L10n.tr("list.separator"))
+    }
+}
+
+extension StarMapViewModel {
+    /// 次の流星群までの日数の文言（例: "ふたご座流星群 3日後"）。
+    /// `L10n.format` は複数形の切り替えを行わないため、英語で言い回しが変わる 1 日だけ別のキーにする。
+    static func nextMeteorShowerText(name: String, daysUntilPeak: Int) -> String {
+        daysUntilPeak == 1
+            ? L10n.format("%@ 1日後", name)
+            : L10n.format("%@ %d日後", name, daysUntilPeak)
     }
 }

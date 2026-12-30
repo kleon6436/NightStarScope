@@ -38,6 +38,8 @@ struct MacScrollWheelZoomModifier: ViewModifier {
         guard isPointerOver, isEnabled else {
             return event
         }
+        // トラックパッドの慣性スクロールは、指を離したあともズームが流れ続けるため拾わない（イベントは消費する）。
+        guard event.momentumPhase.isEmpty else { return nil }
         onScroll(event.scrollingDeltaY, event.hasPreciseScrollingDeltas)
         return nil
     }

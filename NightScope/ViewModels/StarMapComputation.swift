@@ -26,6 +26,9 @@ enum StarMapComputation {
     /// `starHorizonCutoffAltitude` の正弦。地平座標の天頂成分と直接比べる。
     static let sinStarHorizonCutoff: Double = sin(starHorizonCutoffAltitude * .pi / 180)
 
+    /// 無名の星を選択対象にする限界等級。これより暗い無名の星は密集していて狙って選べない。
+    static let selectableUnnamedStarMagnitudeLimit: Double = 4.5
+
     /// 恒星カタログの時刻に依存しない幾何情報（構造体の配列ではなく成分ごとの配列）。
     /// 赤道座標の単位ベクトルはカタログ読込後に 1 回だけ作り、時刻が変わっても使い回す。
     struct CatalogGeometry: Sendable {
@@ -162,6 +165,19 @@ enum StarMapComputation {
             let magnitudes = StarMapComputation.catalogGeometry.magnitudes
             var indices = brightCatalogIndices.filter { magnitudes[$0] <= maxMagnitude }
             indices += faintCatalogIndices.filter { magnitudes[$0] <= maxMagnitude }
+            indices.sort()
+            return indices.compactMap { starPosition(catalogIndex: $0) }
+        }
+
+        /// タップ/クリックで選択できる星の位置（カタログ順）。
+        /// 名前付きの星は等級によらず、無名の星は肉眼で目立つ明るさまでを対象にする。
+        func selectableStarPositions(
+            unnamedMaxMagnitude: Double = StarMapComputation.selectableUnnamedStarMagnitudeLimit
+        ) -> [StarPosition] {
+            let catalog = StarCatalog.stars
+            var indices = (brightCatalogIndices + faintCatalogIndices).filter {
+                !catalog[$0].name.isEmpty || catalog[$0].magnitude <= unnamedMaxMagnitude
+            }
             indices.sort()
             return indices.compactMap { starPosition(catalogIndex: $0) }
         }
@@ -331,15 +347,17 @@ enum StarMapComputation {
             let bandWidth: Double = longitude > 270 || longitude < 90 ? 12 : 8
             let upper = MilkyWayCalculator.galacticToEquatorial(l: longitude, b: bandWidth)
             let lower = MilkyWayCalculator.galacticToEquatorial(l: longitude, b: -bandWidth)
-            let (upperAltitude, _) = observer.altAz(ra: upper.ra, dec: upper.dec)
-            let (lowerAltitude, _) = observer.altAz(ra: lower.ra, dec: lower.dec)
+            let (upperAltitude, upperAzimuth) = observer.altAz(ra: upper.ra, dec: upper.dec)
+            let (lowerAltitude, lowerAzimuth) = observer.altAz(ra: lower.ra, dec: lower.dec)
 
             result.append(
                 MilkyWayBandPoint(
                     az: azimuthCenter,
                     alt: altitudeCenter,
                     halfH: max(3.0, abs(upperAltitude - lowerAltitude) / 2),
-                    li: longitude
+                    li: longitude,
+                    upper: MilkyWayBandPoint.direction(altitude: upperAltitude, azimuth: upperAzimuth),
+                    lower: MilkyWayBandPoint.direction(altitude: lowerAltitude, azimuth: lowerAzimuth)
                 )
             )
         }

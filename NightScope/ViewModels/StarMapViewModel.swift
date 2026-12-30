@@ -100,6 +100,10 @@ final class StarMapViewModel {
     /// 表示時刻が現在時刻に追従しているか。追従中は `advanceToCurrentTimeIfFollowing` が時刻を進める。
     private(set) var isFollowingCurrentTime = false
 
+    /// 「現在」を押したが日中で現在時刻を表示できず、今夜の日没時刻を表示しているか。
+    /// 押した結果が無言で別の時刻になるのを避けるため、ビューがこの間だけ案内を出す。
+    private(set) var isShowingSunsetInsteadOfCurrentTime = false
+
     // MARK: - Observation datetime (independent of AppController.selectedDate)
 
     var displayDate: Date = Date() {
@@ -253,7 +257,9 @@ final class StarMapViewModel {
         let candidates: [ConstellationLabelCandidate]
         let canvasSize: CGSize
         let reservedBottomInset: Double
+        let reservedTopInset: Double
         let fontSize: Double
+        let occupiedRects: [CGRect]
     }
 
     private struct TimelineCacheKey: Equatable {
@@ -531,7 +537,7 @@ final class StarMapViewModel {
                 magnitude: star.magnitude,
                 altitude: position.altitude,
                 azimuth: position.azimuth,
-                detail: nil
+                detail: L10n.format("赤経 %.2f°  赤緯 %.2f°", star.ra, star.dec)
             )
         case .planet(let name):
             guard showsPlanets, let planet = planetPositions.first(where: { $0.name == name }) else { return nil }
@@ -670,6 +676,13 @@ final class StarMapViewModel {
         appController.selectObservationDate(currentObservationDate, timeZone: context.timeZone)
         syncDisplayDate(referenceDate: referenceDate)
         isFollowingCurrentTime = isDisplaying(referenceDate)
+        setShowingSunsetInsteadOfCurrentTime(!isFollowingCurrentTime && isTimeSliderAvailable)
+    }
+
+    private func setShowingSunsetInsteadOfCurrentTime(_ isShowing: Bool) {
+        if isShowingSunsetInsteadOfCurrentTime != isShowing {
+            isShowingSunsetInsteadOfCurrentTime = isShowing
+        }
     }
 
     /// 現在時刻に追従中なら表示時刻を進める。星図の表示中に定期的に呼ぶ。
@@ -709,6 +722,7 @@ final class StarMapViewModel {
         }
         appController.selectObservationDate(normalizedDate, timeZone: timeZone)
         isFollowingCurrentTime = false
+        setShowingSunsetInsteadOfCurrentTime(false)
         syncDisplayDate(referenceDate: displayDate)
     }
 
@@ -738,6 +752,8 @@ final class StarMapViewModel {
             return
         }
         resyncAfterSelectionChange()
+        // 非表示の間は時刻を進めていないため、追従中ならすぐ現在時刻へ合わせる（次の定期更新を待たない）。
+        advanceToCurrentTimeIfFollowing(referenceDate: referenceDate)
     }
 
     /// 星空マップ描画領域の最新サイズを記録する。
@@ -804,6 +820,7 @@ final class StarMapViewModel {
         guard abs(timeSliderMinutes - clampedMinutes) > 0.5 else { return }
         timeSliderMinutes = clampedMinutes
         isFollowingCurrentTime = false
+        setShowingSunsetInsteadOfCurrentTime(false)
 
         guard let updatedDate = makeDisplayDate(forTimeSliderMinutes: clampedMinutes) else {
             return
@@ -835,6 +852,16 @@ final class StarMapViewModel {
 
     var timeSliderMaximumMinutes: Double {
         StarMapDateLogic.maxSelectableNightOffset(nightDurationMinutes: nightDurationMinutes)
+    }
+
+    /// 時刻スライダーで動かせる夜があるか。白夜・極夜で日没と日の出が無い日は false。
+    var isTimeSliderAvailable: Bool {
+        timeSliderMaximumMinutes > 0
+    }
+
+    /// Slider に渡す範囲。上限と下限が同じ範囲は Slider が扱えないため、夜が無い日も幅を持たせる。
+    var timeSliderRange: ClosedRange<Double> {
+        0...max(1, timeSliderMaximumMinutes)
     }
 
     var timeSliderFraction: Double {
@@ -909,6 +936,7 @@ final class StarMapViewModel {
             return
         }
         isFollowingCurrentTime = false
+        setShowingSunsetInsteadOfCurrentTime(false)
         syncDisplayDate(referenceDate: displayDate)
     }
 
@@ -1035,14 +1063,18 @@ final class StarMapViewModel {
         candidates: [ConstellationLabelCandidate],
         canvasSize: CGSize,
         reservedBottomInset: Double,
+        reservedTopInset: Double = 0,
         fontSize: Double = Double(StarMapLayout.labelFontSize),
+        occupiedRects: [CGRect] = [],
         isViewMoving: Bool = false
     ) -> [ConstellationLabelPlacement] {
         let key = LabelPlacementCacheKey(
             candidates: candidates,
             canvasSize: canvasSize,
             reservedBottomInset: reservedBottomInset,
-            fontSize: fontSize
+            reservedTopInset: reservedTopInset,
+            fontSize: fontSize,
+            occupiedRects: occupiedRects
         )
         let previousCandidates = lastLabelCandidates
         lastLabelCandidates = candidates
@@ -1064,7 +1096,10 @@ final class StarMapViewModel {
             candidates: candidates,
             canvasSize: canvasSize,
             reservedBottomInset: reservedBottomInset,
-            fontSize: fontSize
+            reservedTopInset: reservedTopInset,
+            fontSize: fontSize,
+            occupiedRects: occupiedRects,
+            anchorMargin: StarMapLayout.constellationLabelAnchorMargin
         )
         cachedLabelPlacements = (key: key, value: placements)
         lastLabelLayoutTime = now
@@ -1094,6 +1129,7 @@ final class StarMapViewModel {
     ) -> [ConstellationLabelPlacement]? {
         guard cachedKey.canvasSize == key.canvasSize,
               cachedKey.reservedBottomInset == key.reservedBottomInset,
+              cachedKey.reservedTopInset == key.reservedTopInset,
               cachedKey.fontSize == key.fontSize,
               let displacement = maximumAnchorDisplacement(from: cachedKey.candidates, to: key.candidates),
               displacement <= labelPlacementReuseDistance else {

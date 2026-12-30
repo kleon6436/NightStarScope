@@ -36,6 +36,12 @@ struct ConstellationEntry {
     let centerDec: Double
     let segments: [ConstellationSegment]
 
+    /// アプリが実際に表示している言語。端末の優先言語ではなくバンドルが選んだ言語を使い、
+    /// 未対応の言語の端末で「画面は日本語、星座名だけ英語」にならないようにする。
+    static var displayLanguage: String? {
+        Bundle.main.preferredLocalizations.first
+    }
+
     /// 一部の IAU 英語名をアプリ内の表示慣例に合わせて正規化する。
     static func normalizedEnglishDisplayName(_ name: String) -> String {
         switch name {
@@ -67,7 +73,7 @@ struct ConstellationEntry {
     var localizedName: String {
         resolvedDisplayName(
             localizedJapaneseName: L10n.tr(japaneseName),
-            preferredLanguage: Locale.preferredLanguages.first
+            preferredLanguage: Self.displayLanguage
         )
     }
 }
@@ -98,7 +104,7 @@ enum ConstellationData {
     /// `constellations` と同じ順の表示名。星図の再計算ごとに 88 星座ぶんの翻訳引きをしないよう、
     /// 表示言語が変わらない限り前回の結果を返す。
     static func localizedNames() -> [String] {
-        let language = Locale.preferredLanguages.first
+        let language = ConstellationEntry.displayLanguage
         if let cached = localizedNamesCache.withLock({ $0 }), cached.language == language {
             return cached.names
         }

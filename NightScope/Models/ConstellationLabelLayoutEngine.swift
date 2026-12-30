@@ -33,24 +33,35 @@ struct ConstellationLabelPlacement: Equatable {
 /// SwiftUI / AppKit / UIKit の描画には依存しない pure static functions のみ。
 struct ConstellationLabelLayoutEngine {
 
+    /// - Parameters:
+    ///   - reservedTopInset: 上端からこの高さまでは名前を置かない（ヘッダーなどが重なる領域）。
+    ///   - occupiedRects: すでに描かれている星名・惑星名などの範囲。これらと重なる位置には置かない。
+    ///   - anchorMargin: 星座の中心が画面からこれより外にあれば名前を出さない。
+    ///     画面外の星座の名前を端へ寄せて出すと、そこにその星座があるように見えてしまう。
     static func optimizedPlacements(
         candidates: [ConstellationLabelCandidate],
         canvasSize: CGSize,
         reservedBottomInset: Double = 0,
-        fontSize: Double = 11
+        reservedTopInset: Double = 0,
+        fontSize: Double = 11,
+        occupiedRects: [CGRect] = [],
+        anchorMargin: Double = 24
     ) -> [ConstellationLabelPlacement] {
         let sorted = candidates.sorted {
             $0.priority == $1.priority
                 ? $0.name.count < $1.name.count
                 : $0.priority > $1.priority
         }
+        let topInset = max(0, reservedTopInset)
         let reservedH = max(0, min(reservedBottomInset, canvasSize.height - 8))
-        let availableH = max(0, canvasSize.height - reservedH - 8)
-        let canvasRect = CGRect(x: 4, y: 4, width: max(0, canvasSize.width - 8), height: availableH)
+        let availableH = max(0, canvasSize.height - reservedH - topInset - 8)
+        let canvasRect = CGRect(x: 4, y: 4 + topInset, width: max(0, canvasSize.width - 8), height: availableH)
         guard canvasRect.width > 0, canvasRect.height > 0 else { return [] }
+        let anchorRect = canvasRect.insetBy(dx: -anchorMargin, dy: -anchorMargin)
+        let paddedOccupiedRects = occupiedRects.map { $0.insetBy(dx: -4, dy: -2) }
 
         var accepted: [ConstellationLabelPlacement] = []
-        for candidate in sorted {
+        for candidate in sorted where anchorRect.contains(candidate.anchor) {
             let sz = estimateLabelSize(text: candidate.name, fontSize: fontSize)
             for origin in candidateOrigins(anchor: candidate.anchor, labelSize: sz) {
                 let fitted = clampOrigin(origin, labelSize: sz, canvasRect: canvasRect)
@@ -59,6 +70,7 @@ struct ConstellationLabelLayoutEngine {
                 )
                 let padded = placement.bounds.insetBy(dx: -4, dy: -2)
                 let overlaps = accepted.contains { padded.intersects($0.bounds.insetBy(dx: -4, dy: -2)) }
+                    || paddedOccupiedRects.contains { padded.intersects($0) }
                 if !overlaps {
                     accepted.append(placement)
                     break
