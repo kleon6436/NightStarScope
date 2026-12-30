@@ -1,8 +1,13 @@
 import SwiftUI
 
 enum LayoutMacOS {
-    /// ウィンドウ最小幅
-    static let windowMinWidth: CGFloat = 820
+    /// ウィンドウ最小幅。サイドバーを最大幅まで広げた状態でも詳細ペインが最小幅を保てる値にする。
+    /// これより狭いと分割ビューがウィンドウからはみ出し、サイドバーの左端が切れる。
+    static let windowMinWidth: CGFloat = sidebarMaxWidth + detailMinWidth + scrollerAndDividerAllowance
+    /// 詳細ペインの最小幅。要約カード 2 列とその間隔、左右の余白が収まる幅。
+    static let detailMinWidth: CGFloat = summaryCardMinWidth * 2 + Spacing.xs + Spacing.md * 2
+    /// スクロールバーを常に表示する設定で詳細ペインに加わる幅（16pt）と、分割線の幅（1pt）を見込んだ余裕。
+    static let scrollerAndDividerAllowance: CGFloat = 20
     /// ウィンドウ最小高。1280×800 の画面でもメニューバーと Dock を除いた領域に収まる値にする。
     /// サイドバーと詳細はどちらもスクロールするため、これより低くしても内容は欠けない。
     static let windowMinHeight: CGFloat = 620

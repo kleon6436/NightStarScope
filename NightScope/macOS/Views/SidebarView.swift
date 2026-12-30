@@ -421,22 +421,38 @@ private extension SidebarView {
         }
 
         var body: some View {
-            HStack(spacing: Spacing.xs) {
-                Picker("", selection: $locationInputMode) {
-                    Text("地図").tag(LocationInputMode.map)
-                    Text("光害").tag(LocationInputMode.lightPollutionMap)
+            // 切り替えの幅は言語で変わる。1 行に収まらない幅では 2 段に分け、
+            // サイドバーの中身が列幅を超えて左端が切れないようにする。
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 0) {
+                    modePicker
+                        .fixedSize()
+                    Spacer(minLength: Spacing.xs)
+                    bortleLabel
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-                .accessibilityLabel(L10n.tr("地図表示モード"))
 
-                Spacer()
-
-                SidebarBortleLabel(isLoading: isLoadingLightPollution, bortleClass: bortleClass)
-                    .opacity(locationInputMode == .lightPollutionMap ? 1 : 0)
-                    .accessibilityHidden(locationInputMode != .lightPollutionMap)
+                VStack(alignment: .trailing, spacing: Spacing.xxs) {
+                    modePicker
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    bortleLabel
+                }
             }
+        }
+
+        private var modePicker: some View {
+            Picker("", selection: $locationInputMode) {
+                Text("地図").tag(LocationInputMode.map)
+                Text("光害").tag(LocationInputMode.lightPollutionMap)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .accessibilityLabel(L10n.tr("地図表示モード"))
+        }
+
+        private var bortleLabel: some View {
+            SidebarBortleLabel(isLoading: isLoadingLightPollution, bortleClass: bortleClass)
+                .opacity(locationInputMode == .lightPollutionMap ? 1 : 0)
+                .accessibilityHidden(locationInputMode != .lightPollutionMap)
         }
     }
 }
