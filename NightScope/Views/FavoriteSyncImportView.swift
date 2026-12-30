@@ -66,8 +66,10 @@ struct FavoriteSyncImportView: View {
                     candidatesSection
                     actionSection
                 } else if resultMessage == nil {
-                    Text("取り込める地点はありません")
-                        .foregroundStyle(.secondary)
+                    ContentUnavailableView(
+                        "取り込める地点はありません",
+                        systemImage: "checkmark.icloud"
+                    )
                 }
             }
             .formStyle(.grouped)
@@ -83,7 +85,13 @@ struct FavoriteSyncImportView: View {
         }
         #if os(macOS)
         .frame(minWidth: Self.sheetMinWidth, minHeight: Self.sheetMinHeight)
+        #else
+        // 候補が少ないときは半分の高さで足りる。多いときは引き上げて全体を見られる。
+        .presentationDetents([.medium, .large])
         #endif
+        .sensoryFeedback(.success, trigger: resultMessage) { _, newValue in
+            newValue != nil
+        }
         .onAppear {
             reconciler.refresh()
         }
@@ -185,6 +193,9 @@ private struct FavoriteSyncImportRow: View {
     let isSelected: Bool
     let onToggle: () -> Void
 
+    /// 地点名と座標の行間。
+    private static let lineSpacing: CGFloat = 2
+
     var body: some View {
         Button(action: onToggle) {
             HStack(spacing: Spacing.xs) {
@@ -192,7 +203,7 @@ private struct FavoriteSyncImportRow: View {
                     .font(.title3)
                     .foregroundStyle(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: Self.lineSpacing) {
                     Text(location.name)
                         .foregroundStyle(.primary)
                     Text(verbatim: DisplayFormat.coordinate(latitude: location.latitude, longitude: location.longitude))
@@ -244,10 +255,8 @@ struct FavoriteSyncAutoUploadNotice: View {
             }
             .padding(Spacing.xs)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: Layout.smallCornerRadius, style: .continuous)
-                    .fill(.fill.tertiary)
-            )
+            // コンテンツ内に差し込む帯は、検索欄やエラー表示と同じサーフェスに揃える。
+            .inlineBannerSurface()
             .accessibilityElement(children: .contain)
         }
     }

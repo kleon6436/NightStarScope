@@ -5,13 +5,13 @@ import SwiftUI
 @Observable
 final class NightWeatherCardViewModel {
     /// ユーザー設定に追従する風速単位。
-    @ObservationIgnored @AppStorage("windSpeedUnit") private var windSpeedUnitRaw: String = WindSpeedUnit.kmh.rawValue
+    @ObservationIgnored @AppStorage(AppSettingsKeys.windSpeedUnit) private var windSpeedUnitRaw: String = WindSpeedUnit.kmh.rawValue
     private(set) var windSpeedUnit: WindSpeedUnit
     @ObservationIgnored private var userDefaultsObservationTask: Task<Void, Never>?
 
     /// 保存済みの単位を初期化し、設定変更通知も購読する。
     init() {
-        let storedValue = UserDefaults.standard.string(forKey: "windSpeedUnit") ?? WindSpeedUnit.kmh.rawValue
+        let storedValue = UserDefaults.standard.string(forKey: AppSettingsKeys.windSpeedUnit) ?? WindSpeedUnit.kmh.rawValue
         self.windSpeedUnit = WindSpeedUnit(rawValue: storedValue) ?? .kmh
         // AppStorage 以外の経路で設定が変わっても、表示単位を即時に追従させる。
         let changes = NotificationCenter.default.userDefaultsChanges()
@@ -77,15 +77,16 @@ final class NightWeatherCardViewModel {
     }
 
     func unavailableTitle(isForecastOutOfRange: Bool) -> String {
-        isForecastOutOfRange ? L10n.tr("予報対象外") : L10n.tr("不明")
+        isForecastOutOfRange ? L10n.tr("予報対象外") : L10n.tr("天気データなし")
     }
 
     func unavailablePrimaryText(isForecastOutOfRange: Bool) -> String {
-        isForecastOutOfRange ? L10n.tr("この日は天気予報の対象外です") : L10n.tr("データなし")
+        isForecastOutOfRange ? L10n.tr("この日は天気予報の対象外です") : L10n.tr("予報は10日先までです")
     }
 
-    func unavailableSecondaryText(isForecastOutOfRange: Bool) -> String {
-        isForecastOutOfRange ? L10n.tr("天文情報のみ表示しています") : L10n.tr("10日以内のみ")
+    /// 2 行目の補足。データが無いだけの状態では 1 行目で言い切るため nil。
+    func unavailableSecondaryText(isForecastOutOfRange: Bool) -> String? {
+        isForecastOutOfRange ? L10n.tr("天文情報のみ表示しています") : nil
     }
 
     func partialCoverageTitle() -> String {
@@ -174,7 +175,7 @@ final class NightWeatherCardViewModel {
         guard let w = weather else {
             return isForecastOutOfRange
                 ? L10n.tr("天気 夜間: 予報対象外、この日は天気予報の対象外です、天文情報のみ表示しています")
-                : L10n.tr("天気 夜間: 不明、データなし、10日以内のみ")
+                : L10n.tr("天気 夜間: 天気データなし、予報は10日先までです")
         }
         return L10n.format(
             "weather.night.accessibility.metrics",

@@ -21,11 +21,17 @@ struct NightWeatherCard: View {
     // MARK: - Compact
 
     private var compactBody: some View {
-        MetricCard(icon: AppIcons.Weather.cloud, title: "天気 (夜間)", tint: .cyan) {
+        MetricCard(icon: compactHeaderIcon, title: "天気 (夜間)", tint: .cyan) {
             weatherTextContent
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityLabel)
+    }
+
+    /// 月の状態カードと同じく、見出しのアイコンでも今夜の天気を示す。値を出せない状態では雲のままにする。
+    private var compactHeaderIcon: String {
+        guard let weather, !isCoverageIncomplete else { return AppIcons.Weather.cloud }
+        return weather.weatherIconName
     }
 
     // MARK: - Regular
@@ -103,61 +109,67 @@ struct NightWeatherCard: View {
                     .lineLimit(style.textLineLimit(for: dynamicTypeSize))
                 }
             } else if isCoverageIncomplete {
-                Text(viewModel.partialCoverageTitle())
-                    .font(titleFont)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(style.textLineLimit(for: dynamicTypeSize))
-                Text(viewModel.partialCoveragePrimaryText())
-                    .font(detailFont)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(style.textLineLimit(for: dynamicTypeSize))
-                Text(viewModel.partialCoverageSecondaryText())
-                    .font(detailFont)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(style.textLineLimit(for: dynamicTypeSize))
+                stateMessage(
+                    title: viewModel.partialCoverageTitle(),
+                    details: [viewModel.partialCoveragePrimaryText(), viewModel.partialCoverageSecondaryText()]
+                )
             } else if isLoading {
-                Text(L10n.tr("取得中..."))
-                    .font(titleFont)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(style.textLineLimit(for: dynamicTypeSize))
-                Text("最新データを取得しています")
-                    .font(detailFont)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(style.textLineLimit(for: dynamicTypeSize))
-                Text("しばらくお待ちください")
-                    .font(detailFont)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(style.textLineLimit(for: dynamicTypeSize))
+                loadingMessage
             } else if errorMessage != nil {
-                Text(viewModel.errorTitle())
-                    .font(titleFont)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(style.textLineLimit(for: dynamicTypeSize))
-                Text(viewModel.errorPrimaryText())
-                    .font(detailFont)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(style.textLineLimit(for: dynamicTypeSize))
-                    .minimumScaleFactor(Self.detailMinimumScaleFactor)
-                Text(viewModel.errorSecondaryText())
-                    .font(detailFont)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(style.textLineLimit(for: dynamicTypeSize))
+                stateMessage(
+                    title: viewModel.errorTitle(),
+                    details: [viewModel.errorPrimaryText(), viewModel.errorSecondaryText()]
+                )
             } else {
-                Text(viewModel.unavailableTitle(isForecastOutOfRange: isForecastOutOfRange))
-                    .font(titleFont)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(style.textLineLimit(for: dynamicTypeSize))
-                Text(viewModel.unavailablePrimaryText(isForecastOutOfRange: isForecastOutOfRange))
-                    .font(detailFont)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(style.textLineLimit(for: dynamicTypeSize))
-                Text(viewModel.unavailableSecondaryText(isForecastOutOfRange: isForecastOutOfRange))
-                    .font(detailFont)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(style.textLineLimit(for: dynamicTypeSize))
+                stateMessage(
+                    title: viewModel.unavailableTitle(isForecastOutOfRange: isForecastOutOfRange),
+                    details: [
+                        viewModel.unavailablePrimaryText(isForecastOutOfRange: isForecastOutOfRange),
+                        viewModel.unavailableSecondaryText(isForecastOutOfRange: isForecastOutOfRange),
+                    ].compactMap { $0 }
+                )
             }
         }
     }
+
+    /// 天気の値が出せない状態（一部のみ・失敗・対象外）の見出しと説明。
+    /// 説明は数値行と違って省略すると意味が通らないため、`.compact` でも 2 行まで折り返す。
+    @ViewBuilder
+    private func stateMessage(title: String, details: [String]) -> some View {
+        Text(title)
+            .font(titleFont)
+            .foregroundStyle(.secondary)
+            .lineLimit(style.textLineLimit(for: dynamicTypeSize))
+            .minimumScaleFactor(Self.detailMinimumScaleFactor)
+        ForEach(details, id: \.self) { detail in
+            Text(detail)
+                .font(detailFont)
+                .foregroundStyle(.secondary)
+                .lineLimit(stateDetailLineLimit)
+                .minimumScaleFactor(Self.detailMinimumScaleFactor)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// 取得中は 1 行だけにする。`.regular` は左のビジュアルが進行表示を出すので、`.compact` だけ行内に添える。
+    private var loadingMessage: some View {
+        HStack(spacing: Spacing.xs) {
+            if style == .compact {
+                ProgressView()
+                    .controlSize(.small)
+            }
+            Text(L10n.tr("取得中..."))
+                .font(titleFont)
+                .foregroundStyle(.secondary)
+                .lineLimit(style.textLineLimit(for: dynamicTypeSize))
+        }
+    }
+
+    private var stateDetailLineLimit: Int {
+        style == .compact ? max(Self.compactStateDetailLineLimit, style.textLineLimit(for: dynamicTypeSize)) : 1
+    }
+
+    private static let compactStateDetailLineLimit = 2
 }
 
 // MARK: - Weather Symbol Visual
@@ -197,7 +209,7 @@ struct WeatherAttributionBadge: View {
     /// マークの高さ。画像はロゴ込みで文字より背が高いため、隣接する文字の cap height に合わせて小さめに取る。
     enum Size { case caption, headline }
     /// `WeatherAttribution.legalPageURL` が取得できない場合の予備リンク。
-    private static let legalURL = URL(string: "https://developer.apple.com/weatherkit/data-source-attribution/")!
+    private static let legalURL = URL(string: "https://developer.apple.com/weatherkit/data-source-attribution/")
 
     var style: Style = .compact
     var size: Size = .caption
@@ -257,35 +269,43 @@ struct WeatherAttributionBadge: View {
     private var fallbackAttribution: some View {
         switch style {
         case .compact:
-            Link(destination: Self.legalURL) {
-                HStack(spacing: AttributionMetrics.chevronSpacing) {
-                    Image(systemName: "cloud.sun.fill")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                    Text(L10n.tr("Apple Weather"))
-                        .font(.caption)
-                        .foregroundStyle(.primary)
-                    Image(systemName: "chevron.right")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
+            if let legalURL = Self.legalURL {
+                Link(destination: legalURL) {
+                    fallbackMark(font: .caption2, showsChevron: true)
+                        .expandedTapArea(contentHeight: markHeight)
                 }
-                .expandedTapArea(contentHeight: markHeight)
+                .buttonStyle(.plain)
+                .accessibilityLabel(Self.linkAccessibilityLabel)
+            } else {
+                fallbackMark(font: .caption2, showsChevron: false)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Self.linkAccessibilityLabel)
         case .full:
             VStack(alignment: .leading, spacing: AttributionMetrics.fullSpacing) {
-                HStack(spacing: AttributionMetrics.chevronSpacing) {
-                    Image(systemName: "cloud.sun.fill")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Text(L10n.tr("Apple Weather"))
-                        .font(.caption)
-                        .foregroundStyle(.primary)
+                fallbackMark(font: .caption, showsChevron: false)
+                if let legalURL = Self.legalURL {
+                    // 通常の経路（帰属データを取得できた場合）と同じ文言にする。
+                    Link(L10n.tr("法的情報・著作権"), destination: legalURL)
+                        .font(.caption2)
                 }
-                Link(L10n.tr("Weather data sources"), destination: Self.legalURL)
-                    .font(.caption2)
+            }
+        }
+    }
+
+    /// 帰属データを取得できないときに出す、文字だけの Apple Weather 表記。
+    private func fallbackMark(font: Font, showsChevron: Bool) -> some View {
+        HStack(spacing: AttributionMetrics.chevronSpacing) {
+            Image(systemName: AppIcons.Weather.cloudFill)
+                .font(font)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Text(L10n.tr("Apple Weather"))
+                .font(.caption)
+                .foregroundStyle(.primary)
+            if showsChevron {
+                Image(systemName: AppIcons.Controls.chevronRight)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
             }
         }
     }

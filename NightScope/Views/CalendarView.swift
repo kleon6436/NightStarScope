@@ -58,6 +58,7 @@ struct CalendarView: View {
 
                 Text(monthTitle)
                     .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
 
                 Spacer()
 
@@ -107,6 +108,7 @@ struct CalendarView: View {
         }
         .padding(Spacing.xs)
         .frame(maxWidth: .infinity)
+        .monthSwipe { shiftMonth(by: $0) }
         .onChange(of: selectedDate) {
             if !calendar.isDate(selectedDate, equalTo: displayMonth, toGranularity: .month) {
                 displayMonth = selectedDate
@@ -114,7 +116,7 @@ struct CalendarView: View {
         }
     }
 
-    // 当月の日付配列（先頭は空白セル nil で埋める）
+    // 当月の日付配列（先頭と末尾は空白セル nil で埋め、常に 6 週分にそろえる）
     private var days: [Date?] {
         guard
             let range = calendar.range(of: .day, in: .month, for: displayMonth),
@@ -128,6 +130,8 @@ struct CalendarView: View {
                 result.append(date)
             }
         }
+        // 月によって行数が変わると、月を送るたびに下の内容が上下に動く。
+        result += Array(repeating: nil, count: max(WeekLayout.gridCellCount - result.count, 0))
         return result
     }
 
@@ -149,6 +153,33 @@ struct CalendarView: View {
     }
 }
 
+// MARK: - Month Swipe
+
+extension View {
+    /// iOS では左右のスワイプで月を送る（左へ払うと翌月）。macOS では何もしない。
+    /// - Parameter onShift: 送る月数（+1 / -1）を受け取る。
+    @ViewBuilder
+    func monthSwipe(onShift: @escaping (Int) -> Void) -> some View {
+        #if os(iOS)
+        simultaneousGesture(
+            DragGesture(minimumDistance: MonthSwipe.minimumDistance).onEnded { value in
+                let horizontal = value.translation.width
+                // 縦スクロールと取り違えないよう、横方向が十分に優勢なときだけ月を送る。
+                guard abs(horizontal) > abs(value.translation.height) * MonthSwipe.horizontalDominance else { return }
+                onShift(horizontal < 0 ? 1 : -1)
+            }
+        )
+        #else
+        self
+        #endif
+    }
+}
+
+private enum MonthSwipe {
+    static let minimumDistance: CGFloat = 30
+    static let horizontalDominance: CGFloat = 2
+}
+
 /// 1日分のセルを表すボタンビュー。
 struct CalendarDayCell: View {
     let date: Date
@@ -163,6 +194,16 @@ struct CalendarDayCell: View {
     }
     private var dayNumber: Int { calendar.component(.day, from: date) }
 
+    /// アクセント色で塗った選択中の円に載せる文字色。
+    /// macOS は利用者がアクセント色を選べるため、選択面用のシステム色に任せる。
+    private static var selectedTextColor: Color {
+        #if os(macOS)
+        Color(nsColor: .alternateSelectedControlTextColor)
+        #else
+        Color.white
+        #endif
+    }
+
     private var accessibilityDateLabel: String {
         var label = DateFormatters.fullDateString(from: date, timeZone: timeZone)
         let separator = L10n.tr("list.separator")
@@ -174,9 +215,10 @@ struct CalendarDayCell: View {
     var body: some View {
         Button(action: onTap) {
             Text("\(dayNumber)")
-                .font(.body)
+                // 選択中は太字にして、明るいアクセント色でも数字が埋もれないようにする。
+                .font(.body.weight(isSelected ? .semibold : .regular))
                 .frame(maxWidth: .infinity, minHeight: cellHeight)
-                .foregroundStyle(isSelected ? Color.white : isToday ? Color.accentColor : Color.primary)
+                .foregroundStyle(isSelected ? Self.selectedTextColor : isToday ? Color.accentColor : Color.primary)
                 .background(
                     Circle()
                         .fill(

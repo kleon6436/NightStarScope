@@ -221,6 +221,26 @@ final class TonightPresentationTests: XCTestCase {
         )
     }
 
+    func test_reason_noDarkHours_leadsWithNoDarkTime() {
+        // 白夜など暗い時間が無い夜は指数が 0 になる。快晴でも理由の先頭で伝える。
+        let summary = NightSummary(
+            date: jst(2026, 8, 12),
+            location: CLLocationCoordinate2D(latitude: 35.6762, longitude: 139.6503),
+            events: [],
+            viewingWindows: [],
+            moonPhaseAtMidnight: 0.02,
+            timeZoneIdentifier: tokyoTimeZone.identifier
+        )
+        let verdict = makeVerdict(
+            score: 0,
+            summary: summary,
+            weather: makeCoveringWeather(cloudCover: 5),
+            hasReliableWeather: true
+        )
+
+        XCTAssertTrue(verdict.reason.hasPrefix(L10n.tr("暗い時間なし") + L10n.tr("reason.separator")))
+    }
+
     func test_reason_unreliableWeather_reportsMissingData() {
         let verdict = makeVerdict(
             score: 60,
@@ -320,6 +340,26 @@ final class TonightPresentationTests: XCTestCase {
         XCTAssertEqual(samples[0].fraction, 4.0 / 12.0, accuracy: 0.0001)
         XCTAssertEqual(samples[1].fraction, 7.0 / 12.0, accuracy: 0.0001)
         XCTAssertEqual(samples[0].precipitationMM, 0, accuracy: 0.0001)
+    }
+
+    func test_currentTimeFraction_isNilOutsideAxis() throws {
+        let timeline = makeTimeline()
+        XCTAssertEqual(try XCTUnwrap(timeline.currentTimeFraction(at: jst(2026, 8, 12, 21))), 0.25, accuracy: 0.0001)
+        XCTAssertEqual(try XCTUnwrap(timeline.currentTimeFraction(at: jst(2026, 8, 12, 18))), 0, accuracy: 0.0001)
+        // 日中や別の夜では現在時刻の印を出さない。
+        XCTAssertNil(timeline.currentTimeFraction(at: jst(2026, 8, 12, 12)))
+        XCTAssertNil(timeline.currentTimeFraction(at: jst(2026, 8, 13, 9)))
+    }
+
+    func test_hasPrecipitation_ignoresHoursOutsideAxis() {
+        XCTAssertFalse(makeTimeline(nighttimeHours: [makeHour(jst(2026, 8, 12, 22), cloudCover: 80)]).hasPrecipitation)
+        XCTAssertTrue(makeTimeline(nighttimeHours: [
+            makeHour(jst(2026, 8, 12, 22), cloudCover: 80, precipitation: 1.2)
+        ]).hasPrecipitation)
+        // 軸より前の雨は今夜の帯に出ないので数えない。
+        XCTAssertFalse(makeTimeline(nighttimeHours: [
+            makeHour(jst(2026, 8, 12, 17), cloudCover: 80, precipitation: 1.2)
+        ]).hasPrecipitation)
     }
 
     func test_tickLabels_areEveryThreeHours() {

@@ -210,16 +210,16 @@ private struct MeteorShowerCalendarContent: View {
 
     @ViewBuilder
     private var intensityLegendItems: some View {
-        legendItem(color: .orange, label: L10n.tr("活発"))
-        legendItem(color: .blue,   label: L10n.tr("中程度"))
-        legendItem(color: .teal,   label: L10n.tr("散発的"))
+        legendItem(color: MeteorShowerIntensity.high.color, label: L10n.tr("活発"))
+        legendItem(color: MeteorShowerIntensity.medium.color, label: L10n.tr("中程度"))
+        legendItem(color: MeteorShowerIntensity.low.color, label: L10n.tr("散発的"))
     }
 
     private func legendItem(color: Color, label: String) -> some View {
         HStack(spacing: Spacing.xxs) {
             Circle()
                 .fill(color)
-                .frame(width: 6, height: 6)
+                .frame(width: CalendarStyle.legendDotSize, height: CalendarStyle.legendDotSize)
             Text(label)
         }
         .fixedSize()
@@ -228,8 +228,8 @@ private struct MeteorShowerCalendarContent: View {
     private var selectedDateLegendItem: some View {
         HStack(spacing: Spacing.xxs) {
             Rectangle()
-                .fill(Color.primary.opacity(0.4))
-                .frame(width: 1.5, height: 10)
+                .fill(Color.primary.opacity(CalendarStyle.selectedDateLineOpacity))
+                .frame(width: CalendarStyle.selectedDateLineWidth, height: CalendarStyle.legendLineHeight)
             Text(isToday ? L10n.tr("今日") : L10n.tr("選択日"))
         }
         .fixedSize()
@@ -259,11 +259,11 @@ private struct ShowerTimelineRow: View {
         rowContent
             .padding(.horizontal, Spacing.xs)
             .contentShape(Rectangle())
-        .background(isHovered ? Color.primary.opacity(0.06) : Color.clear)
+        .background(isHovered ? Color.primary.opacity(Interaction.hoverFillOpacity) : Color.clear)
         .detailPopoverOrTapSheet(isHovered: $isHovered) {
             detailPopover
         } sheet: {
-            MeteorShowerDetailSheet(shower: shower)
+            MeteorShowerDetailSheet(shower: shower, isActive: isActive)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityDescription)
@@ -273,38 +273,24 @@ private struct ShowerTimelineRow: View {
     // MARK: Detail Popover (macOS)
 
     private var detailPopover: some View {
-        let peak  = dateLabel(month: shower.peakMonth,          day: shower.peakDay)
-        let start = dateLabel(month: shower.activityStartMonth, day: shower.activityStartDay)
-        let end   = dateLabel(month: shower.activityEndMonth,   day: shower.activityEndDay)
-        return VStack(alignment: .leading, spacing: Spacing.xxs) {
-            Text(shower.localizedName)
-                .font(.headline)
-            HStack(spacing: Spacing.xxs) {
-                Image(systemName: "star.circle.fill")
-                    .foregroundStyle(shower.intensity.color)
-                    .accessibilityHidden(true)
-                Text("極大: \(peak)")
-            }
-            .font(.subheadline)
-            Text("活動期間: \(start) 〜 \(end)")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            Text("最大 約\(shower.zhr)/h")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-        }
-        .padding(Spacing.sm)
-        .fixedSize()
+        MeteorShowerDetailContent(shower: shower, isActive: isActive, titleFont: .headline)
+            .padding(Spacing.sm)
+            .fixedSize()
     }
+
+    /// 選択中の日がこの群の活動期間に入っているか。
+    private var isActive: Bool { shower.contains(dayOfYear: selectedDOY) }
 
     private var accessibilityDescription: String {
         let start = dateLabel(month: shower.activityStartMonth, day: shower.activityStartDay)
         let end   = dateLabel(month: shower.activityEndMonth,   day: shower.activityEndDay)
         let peak  = dateLabel(month: shower.peakMonth,          day: shower.peakDay)
-        return L10n.format(
+        let description = L10n.format(
             "%@、活動期間 %@から%@、極大 %@、最大 1時間あたり約%d個",
             shower.localizedName, start, end, peak, shower.zhr
         )
+        guard isActive else { return description }
+        return description + L10n.tr("list.separator") + L10n.tr("活動中")
     }
 
     private func dateLabel(month: Int, day: Int) -> String {
@@ -314,7 +300,7 @@ private struct ShowerTimelineRow: View {
     @ViewBuilder
     private var rowContent: some View {
         if usesStackedLayout {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: CalendarStyle.tightSpacing) {
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
                         showerName
@@ -325,7 +311,7 @@ private struct ShowerTimelineRow: View {
                         peakRateLabel
                     }
                 }
-                .padding(.leading, 2)
+                .padding(.leading, CalendarStyle.tightSpacing)
                 timelineCanvas
                     .frame(height: CalendarStyle.stackedTimelineHeight)
             }
@@ -339,7 +325,7 @@ private struct ShowerTimelineRow: View {
                             .minimumScaleFactor(0.8)
                         peakRateLabel
                     }
-                    .padding(.leading, 2)
+                    .padding(.leading, CalendarStyle.tightSpacing)
                     .frame(width: labelWidth, alignment: .leading)
 
                     timelineCanvas
@@ -357,20 +343,22 @@ private struct ShowerTimelineRow: View {
         .allowsHitTesting(false)
     }
 
+    /// 選択中の日に活動している群は太字にして、今夜関係のある群がひと目で分かるようにする。
     private var showerName: some View {
         Text(shower.localizedName)
-            .font(.callout)
+            .font(.callout.weight(isActive ? .semibold : .regular))
     }
 
     private var peakRateLabel: some View {
         // 強度の色はアイコンだけに使う。文字まで色付きにすると白いカードの上で読めない。
-        HStack(spacing: 2) {
-            Image(systemName: "star.fill")
+        HStack(spacing: CalendarStyle.tightSpacing) {
+            Image(systemName: AppIcons.Astronomy.starFill)
                 .font(.system(size: starIconSize))
                 .foregroundStyle(shower.intensity.color)
-            Text("最大 約\(shower.zhr)/h")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+            // 活動中は、太字だけに頼らず文言でも示す。
+            Text(isActive ? L10n.tr("活動中") : L10n.format("約%lld個/時", shower.zhr))
+                .font(.footnote.weight(isActive ? .semibold : .regular))
+                .foregroundStyle(isActive ? .primary : .secondary)
         }
         .lineLimit(1)
     }
@@ -393,7 +381,11 @@ private struct ShowerTimelineRow: View {
         var path = Path()
         path.move(to: CGPoint(x: x, y: 0))
         path.addLine(to: CGPoint(x: x, y: h))
-        ctx.stroke(path, with: .color(.primary.opacity(0.35)), lineWidth: 1.5)
+        ctx.stroke(
+            path,
+            with: .color(.primary.opacity(CalendarStyle.selectedDateLineOpacity)),
+            lineWidth: CalendarStyle.selectedDateLineWidth
+        )
     }
 
     private func drawActivityBars(ctx: GraphicsContext, w: CGFloat, midY: CGFloat) {
@@ -469,6 +461,12 @@ private enum CalendarStyle {
     static let headerHeight: CGFloat = 18
     static let barHeight: CGFloat = 10
     static let peakRadius: CGFloat = 5
+    static let tightSpacing: CGFloat = 2
+    static let legendDotSize: CGFloat = 6
+    static let legendLineHeight: CGFloat = 10
+    static let selectedDateLineWidth: CGFloat = 1.5
+    static let selectedDateLineOpacity: Double = 0.4
+    static let activeChipOpacity: Double = 0.18
 }
 
 // MARK: - Preview
@@ -485,6 +483,7 @@ private enum CalendarStyle {
 
 private struct MeteorShowerDetailSheet: View {
     let shower: MeteorShower
+    let isActive: Bool
 
     /// 中身の実寸。シートの高さをこれに合わせ、文字サイズが大きくても下の行が切れないようにする。
     @State private var contentHeight: CGFloat = 0
@@ -508,33 +507,54 @@ private struct MeteorShowerDetailSheet: View {
     }
 
     private var content: some View {
+        MeteorShowerDetailContent(shower: shower, isActive: isActive, titleFont: .title2.bold())
+    }
+}
+
+// MARK: - MeteorShowerDetailContent
+
+/// 流星群 1 件の詳細（極大日・活動期間・出現数の目安）。macOS のポップオーバーと iOS のシートで共有する。
+private struct MeteorShowerDetailContent: View {
+    let shower: MeteorShower
+    /// 選択中の日に活動しているか。true のとき「活動中」を添える。
+    let isActive: Bool
+    let titleFont: Font
+
+    var body: some View {
         let start = dateLabel(month: shower.activityStartMonth, day: shower.activityStartDay)
         let end   = dateLabel(month: shower.activityEndMonth,   day: shower.activityEndDay)
         let peak  = dateLabel(month: shower.peakMonth,          day: shower.peakDay)
 
-        return VStack(spacing: Spacing.sm) {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
             Text(shower.localizedName)
-                .font(.title2.bold())
-                .multilineTextAlignment(.center)
+                .font(titleFont)
+                .accessibilityAddTraits(.isHeader)
 
-            VStack(alignment: .leading, spacing: Spacing.xs) {
-                HStack(spacing: Spacing.xxs) {
-                    Image(systemName: "star.circle.fill")
-                        .foregroundStyle(shower.intensity.color)
-                        .accessibilityHidden(true)
-                    Text("極大: \(peak)")
-                        .font(.headline)
+            HStack(spacing: Spacing.xxs) {
+                Image(systemName: "star.circle.fill")
+                    .foregroundStyle(shower.intensity.color)
+                    .accessibilityHidden(true)
+                Text("極大: \(peak)")
+                    .font(.headline)
+                if isActive {
+                    Text(L10n.tr("活動中"))
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, Spacing.xs)
+                        .padding(.vertical, CalendarStyle.tightSpacing)
+                        .background(shower.intensity.color.opacity(CalendarStyle.activeChipOpacity), in: Capsule())
                 }
-
-                Text("活動期間: \(start) 〜 \(end)")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-
-                Text("最大 約\(shower.zhr)/h")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
             }
+
+            Text("活動期間: \(start) 〜 \(end)")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+
+            // 理想的な条件（放射点が天頂・暗い空）での 1 時間あたりの数。
+            Text(L10n.format("最大 約%lld/h", shower.zhr))
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func dateLabel(month: Int, day: Int) -> String {

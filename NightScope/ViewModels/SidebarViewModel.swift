@@ -294,11 +294,18 @@ final class SidebarViewModel {
 
     func addCurrentLocationToFavorites() {
         guard !isCurrentLocationFavorited else { return }
+        let coordinate = locationController.selectedLocation
+        // 暫定のタイムゾーン（矩形や端末設定からの推定）は有効な IANA 名でも外れていることがある。
+        // そのまま保存すると次に選んだとき確定値として扱われ、二度と直らない。
+        // 固定オフセットの暫定識別子で保存しておけば、選択時に解決し直され、確定後に書き換えられる。
+        let timeZoneIdentifier = locationController.isSelectedTimeZoneProvisional
+            ? ApproximateTimeZoneResolver.provisionalIdentifier(for: coordinate)
+            : locationController.selectedTimeZone.identifier
         let favorite = FavoriteLocation(
             name: locationController.locationName,
-            latitude: locationController.selectedLocation.latitude,
-            longitude: locationController.selectedLocation.longitude,
-            timeZoneIdentifier: locationController.selectedTimeZone.identifier
+            latitude: coordinate.latitude,
+            longitude: coordinate.longitude,
+            timeZoneIdentifier: timeZoneIdentifier
         )
         favoriteStore.save(favorites + [favorite])
     }
@@ -323,6 +330,14 @@ final class SidebarViewModel {
     func removeFavorites(at offsets: IndexSet) {
         var updated = favorites
         updated.remove(atOffsets: offsets)
+        favoriteStore.save(updated)
+    }
+
+    /// お気に入りの並び順を入れ替える。保存する一覧の順序が変わるだけで、各地点の内容は変えない。
+    func moveFavorites(fromOffsets source: IndexSet, toOffset destination: Int) {
+        var updated = favorites
+        updated.move(fromOffsets: source, toOffset: destination)
+        guard updated != favorites else { return }
         favoriteStore.save(updated)
     }
 

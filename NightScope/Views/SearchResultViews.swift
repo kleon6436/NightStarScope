@@ -8,24 +8,53 @@ struct DetailErrorOverlay: View {
     let hasLightPollutionError: Bool
     let retryWeatherAction: () -> Void
     let retryLightPollutionAction: () -> Void
+    /// 利用者が閉じた天気エラーの文言。同じ文言の間は帯を出さず、内容が変わるか解消したら戻す。
+    @State private var dismissedWeatherMessage: String?
+    @State private var isLightPollutionErrorDismissed = false
+
+    private var visibleWeatherErrorMessage: String? {
+        weatherErrorMessage == dismissedWeatherMessage ? nil : weatherErrorMessage
+    }
+
+    private var showsLightPollutionError: Bool {
+        hasLightPollutionError && !isLightPollutionErrorDismissed
+    }
 
     var body: some View {
-        VStack(spacing: Spacing.xs) {
-            if hasLightPollutionError {
-                DetailErrorBanner(
-                    message: L10n.tr("光害データの取得に失敗しました"),
-                    retryAction: retryLightPollutionAction
-                )
-            }
-            if let weatherErrorMessage {
-                DetailErrorBanner(
-                    message: weatherErrorMessage,
-                    retryAction: retryWeatherAction
-                )
+        Group {
+            // 出す帯が無いときは余白も置かず、下端のインセットを内容に返す。
+            if showsLightPollutionError || visibleWeatherErrorMessage != nil {
+                VStack(spacing: Spacing.xs) {
+                    if showsLightPollutionError {
+                        DetailErrorBanner(
+                            message: L10n.tr("光害データの取得に失敗しました"),
+                            retryAction: retryLightPollutionAction,
+                            dismissAction: { isLightPollutionErrorDismissed = true }
+                        )
+                    }
+                    if let message = visibleWeatherErrorMessage {
+                        DetailErrorBanner(
+                            message: message,
+                            retryAction: retryWeatherAction,
+                            dismissAction: { dismissedWeatherMessage = message }
+                        )
+                    }
+                }
+                .padding(.horizontal, Spacing.sm)
+                .padding(.bottom, Spacing.sm)
             }
         }
-        .padding(.horizontal, Spacing.sm)
-        .padding(.bottom, Spacing.sm)
+        // エラーが解消したら「閉じた」記録を消し、次に起きたエラーをまた知らせる。
+        .onChange(of: weatherErrorMessage) { _, newMessage in
+            if newMessage == nil {
+                dismissedWeatherMessage = nil
+            }
+        }
+        .onChange(of: hasLightPollutionError) { _, hasError in
+            if !hasError {
+                isLightPollutionErrorDismissed = false
+            }
+        }
     }
 
     /// 「概要: 詳細」形式のエラー文から概要だけを取り出す。区切りが無ければ全文を返す。
@@ -41,6 +70,7 @@ struct DetailErrorOverlay: View {
 private struct DetailErrorBanner: View {
     let message: String
     let retryAction: () -> Void
+    let dismissAction: () -> Void
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
@@ -52,8 +82,11 @@ private struct DetailErrorBanner: View {
                         warningIcon
                         messageText
                     }
-                    retryButton
-                        .frame(maxWidth: .infinity, alignment: .trailing)
+                    HStack(spacing: Spacing.xs) {
+                        Spacer(minLength: 0)
+                        retryButton
+                        dismissButton
+                    }
                 }
             } else {
                 HStack(spacing: Spacing.xs) {
@@ -61,6 +94,7 @@ private struct DetailErrorBanner: View {
                     messageText
                     Spacer(minLength: 0)
                     retryButton
+                    dismissButton
                 }
             }
         }
@@ -81,6 +115,12 @@ private struct DetailErrorBanner: View {
         static let messageLineLimit = 4
         /// アクセシビリティ文字サイズでは概要だけを出すので 2 行で足りる（全文は VoiceOver で読める）。
         static let accessibilityMessageLineLimit = 2
+        /// 閉じるボタンのタップ領域（iOS は 44pt、macOS は標準のコントロール寸法に任せる）。
+        #if os(iOS)
+        static let dismissTapSize: CGFloat? = 44
+        #else
+        static let dismissTapSize: CGFloat? = nil
+        #endif
     }
 
     private var warningIcon: some View {
@@ -108,6 +148,21 @@ private struct DetailErrorBanner: View {
             .buttonStyle(.glass)
             .controlSize(.small)
             .fixedSize()
+    }
+
+    /// 帯は内容に重なり続けるため、読んだあとは閉じられるようにする。
+    private var dismissButton: some View {
+        Button(action: dismissAction) {
+            Image(systemName: "xmark")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .frame(minWidth: Metrics.dismissTapSize, minHeight: Metrics.dismissTapSize)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        // 当たり判定を広げたぶんで帯が太らないよう、広げた量を相殺する。
+        .padding(Metrics.dismissTapSize == nil ? 0 : -Spacing.xs)
+        .accessibilityLabel(L10n.tr("閉じる"))
     }
 }
 
@@ -169,23 +224,26 @@ struct SelectedLocationSummaryContent: View {
     let titleFont: Font
     let coordinateFont: Font
     let showsAccentIcon: Bool
+    let lineSpacing: CGFloat
 
     init(
         locationName: String,
         coordinate: CLLocationCoordinate2D,
         titleFont: Font = .headline,
         coordinateFont: Font = .body,
-        showsAccentIcon: Bool = true
+        showsAccentIcon: Bool = true,
+        lineSpacing: CGFloat = Spacing.xs
     ) {
         self.locationName = locationName
         self.coordinate = coordinate
         self.titleFont = titleFont
         self.coordinateFont = coordinateFont
         self.showsAccentIcon = showsAccentIcon
+        self.lineSpacing = lineSpacing
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.xs) {
+        VStack(alignment: .leading, spacing: lineSpacing) {
             HStack(spacing: Spacing.xs) {
                 if showsAccentIcon {
                     Image(systemName: AppIcons.Navigation.locationPinPlain)

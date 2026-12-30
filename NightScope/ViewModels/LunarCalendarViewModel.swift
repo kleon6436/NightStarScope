@@ -7,7 +7,8 @@ import Observation
 final class LunarCalendarViewModel {
     /// 表示中の月（観測地 TZ の、その月内の任意の日の 0 時）
     private(set) var displayMonth: Date
-    /// 週の始まり（`firstWeekday`）から並べたグリッド用。先頭の空セルは nil。
+    /// 週の始まり（`firstWeekday`）から並べたグリッド用。先頭と末尾の空セルは nil。
+    /// 月によって行数が変わると下の内容が上下に動くため、常に 6 週分（42 セル）にそろえる。
     private(set) var days: [LunarDay?] = []
     /// 週の始まり（1=日曜 … 7=土曜）。利用者の地域設定に従う。
     let firstWeekday: Int
@@ -150,6 +151,7 @@ final class LunarCalendarViewModel {
             weekday: calendar.component(.weekday, from: first.date),
             firstWeekday: firstWeekday
         )
-        days = Array(repeating: nil, count: leadingBlankCount) + monthDays.map(Optional.some)
+        let filled = Array(repeating: nil, count: leadingBlankCount) + monthDays.map(Optional.some)
+        days = filled + Array(repeating: nil, count: max(WeekLayout.gridCellCount - filled.count, 0))
     }
 }

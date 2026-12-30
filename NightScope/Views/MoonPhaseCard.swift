@@ -40,10 +40,11 @@ struct MoonPhaseCard: View {
                     .font(.title3.weight(.semibold))
                     .lineLimit(style.textLineLimit(for: dynamicTypeSize))
                     .minimumScaleFactor(0.75)
-                Text(L10n.format("月齢 %.1f日", moonAgeDays))
+                Text(ageAndIlluminationText)
                     .font(.footnote.monospacedDigit())
                     .foregroundStyle(.secondary)
                     .lineLimit(style.textLineLimit(for: dynamicTypeSize))
+                    .minimumScaleFactor(0.75)
                 Text(moonRecommendationText)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -80,6 +81,10 @@ struct MoonPhaseCard: View {
                             .fontWeight(.semibold)
                             .foregroundStyle(.secondary)
                     }
+                    Text(illuminationText)
+                        .font(.body.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                     Text(moonRecommendationText)
                         .font(.body)
                         .foregroundStyle(.secondary)
@@ -95,12 +100,30 @@ struct MoonPhaseCard: View {
         .accessibilityLabel(accessibilityLabel)
     }
 
+    private var illuminationPercentText: String {
+        L10n.percent(summary.moonIllumination * 100)
+    }
+
+    /// 月齢カレンダーの詳細と同じ「輝面比」。
+    private var illuminationText: String {
+        L10n.format("輝面比 %@", illuminationPercentText)
+    }
+
+    /// 狭いカードに 1 行で収めるための短い表記（例: "月齢 21.6日・輝面 52%"）。
+    private var ageAndIlluminationText: String {
+        L10n.format(
+            "moon.card.ageAndIllumination",
+            L10n.number(moonAgeDays, fractionDigits: 1),
+            illuminationPercentText
+        )
+    }
+
     private var accessibilityLabel: String {
         L10n.format(
             "月の状態: %@、月齢%.1f日。%@",
             summary.moonPhaseName,
             moonAgeDays,
-            moonRecommendationText
-        )
+            illuminationText
+        ) + L10n.tr("reason.separator") + moonRecommendationText
     }
 }

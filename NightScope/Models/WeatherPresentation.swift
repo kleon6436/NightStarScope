@@ -10,7 +10,8 @@ enum WeatherPresentation {
 
     static func color(forWeatherCode code: Int) -> Color {
         switch code {
-        case 0, 1:       return .yellow
+        // 晴れた夜は月のアイコンで表すため、月・星と同じ色にする。
+        case 0, 1:       return .celestialAccent
         case 2:          return .secondary
         case 3:          return .secondary
         case 45, 48:     return .secondary
@@ -98,7 +99,16 @@ struct ForecastCardPresentation {
     var currentObservationDate: Date? = nil
 
     var shortDateLabel: String {
-        FormatterFactory.localizedDate(template: "MEd", timeZone: timeZone).string(from: night.date)
+        FormatterFactory.localizedDate(template: Self.shortDateTemplate(), timeZone: timeZone).string(from: night.date)
+    }
+
+    /// 予報の行に出す「月日 + 曜日」の書式テンプレート。
+    /// 月を数字で書くのが自然な言語（日本語・中国語・韓国語）は "12/30(水)"、
+    /// それ以外は月名の略称を使う（en: "Wed, Dec 30"）。"12/30" は月/日の順が地域で入れ替わり読み違えやすいため。
+    static func shortDateTemplate(locale: Locale = .autoupdatingCurrent) -> String {
+        let numericMonthLanguages: Set<String> = ["ja", "zh", "ko"]
+        let languageCode = locale.language.languageCode?.identifier ?? ""
+        return numericMonthLanguages.contains(languageCode) ? "MEd" : "MMMEd"
     }
 
     var relativeNightLabel: String? {
@@ -119,7 +129,7 @@ struct ForecastCardPresentation {
     }
 
     var cloudCoverText: String {
-        guard isReliableWeather, let weather else { return "—" }
+        guard isReliableWeather, let weather else { return Placeholder.dash }
         return L10n.percent(weather.avgCloudCover)
     }
 

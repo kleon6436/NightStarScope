@@ -89,6 +89,43 @@ final class SidebarViewModelTests: XCTestCase {
         XCTAssertEqual(locationController.currentLocationCenterTrigger, 1)
     }
 
+    func test_moveFavorites_savesReorderedListWithoutChangingContents() {
+        let favorites = ["A", "B", "C"].enumerated().map { offset, name in
+            FavoriteLocation(
+                name: name,
+                latitude: 35.0 + Double(offset),
+                longitude: 139.0,
+                timeZoneIdentifier: "Asia/Tokyo"
+            )
+        }
+        let store = InMemoryFavoriteStore(favorites: favorites)
+        let vm = SidebarViewModel(
+            locationController: MockLocationController(),
+            lightPollutionService: MockLightPollutionService(),
+            favoriteStore: store
+        )
+
+        vm.moveFavorites(fromOffsets: IndexSet(integer: 2), toOffset: 0)
+
+        XCTAssertEqual(store.saved.map(\.name), ["C", "A", "B"])
+        XCTAssertEqual(Set(store.saved.map(\.id)), Set(favorites.map(\.id)))
+        XCTAssertEqual(vm.favorites.map(\.name), ["C", "A", "B"])
+    }
+
+    func test_moveFavorites_sameOrder_doesNotSave() {
+        let favorite = FavoriteLocation(name: "A", latitude: 35, longitude: 139, timeZoneIdentifier: "Asia/Tokyo")
+        let store = InMemoryFavoriteStore(favorites: [favorite])
+        let vm = SidebarViewModel(
+            locationController: MockLocationController(),
+            lightPollutionService: MockLightPollutionService(),
+            favoriteStore: store
+        )
+
+        vm.moveFavorites(fromOffsets: IndexSet(integer: 0), toOffset: 0)
+
+        XCTAssertTrue(store.saved.isEmpty)
+    }
+
     func test_requestCurrentLocation_clearsSearchPresentationImmediately() {
         let locationController = MockLocationController()
         let lightService = MockLightPollutionService()

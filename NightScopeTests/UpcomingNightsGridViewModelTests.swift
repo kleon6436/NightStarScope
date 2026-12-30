@@ -103,8 +103,9 @@ final class UpcomingNightsGridViewModelTests: XCTestCase {
         let detailVM = DetailViewModel(appController: appController)
         let vm = UpcomingNightsGridViewModel(detailViewModel: detailVM)
 
-        XCTAssertEqual(vm.weatherIconColor(code: 0), .yellow)
-        XCTAssertEqual(vm.weatherIconColor(code: 1), .yellow)
+        // 夜の晴れは月のアイコンで表すため、月・星と同じ色になる。
+        XCTAssertEqual(vm.weatherIconColor(code: 0), .celestialAccent)
+        XCTAssertEqual(vm.weatherIconColor(code: 1), .celestialAccent)
     }
 
     func test_weatherIconColor_rain() {
@@ -163,7 +164,10 @@ final class UpcomingNightsGridViewModelTests: XCTestCase {
         let index = StarGazingIndex.compute(nightSummary: night, weather: weather, bortleClass: 3.0)
         let label = vm.cardAccessibilityLabel(night: night, weather: weather, index: index)
         XCTAssertTrue(label.contains(L10n.format("星空指数%d", index.score)))
+        // 点数だけでなく評価語と雲量も読み上げる。
+        XCTAssertTrue(label.contains(index.label))
         XCTAssertTrue(label.contains(L10n.format("天気%@", weather.weatherLabel)))
+        XCTAssertTrue(label.contains(L10n.format("雲量 %@", L10n.percent(weather.avgCloudCover))))
     }
 
     func test_cardAccessibilityLabel_withPartialWeather_usesPartialForecastMessage() {

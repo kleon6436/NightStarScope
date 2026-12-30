@@ -43,7 +43,7 @@ struct IndexBreakdownView: View {
     // MARK: - Item Views
 
     private func columnItem(_ item: Item) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: Spacing.xxs) {
             Text(item.label)
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -110,7 +110,8 @@ struct IndexBreakdownView: View {
     static func items(for index: StarGazingIndex, lightPollutionStatusText: String) -> [Item] {
         [
             Item(
-                label: L10n.tr("星空"),
+                // タブ名の「星空」（星図）とは別の語なので、専用のキーで訳し分ける。
+                label: L10n.tr("index.breakdown.sky"),
                 score: index.constellationScore,
                 maxScore: StarGazingIndex.maxConstellationScore,
                 tint: .indigo

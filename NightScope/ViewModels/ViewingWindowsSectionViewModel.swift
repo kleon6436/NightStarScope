@@ -11,7 +11,7 @@ struct ViewingWindowsSectionViewModel {
 
     /// 最大高度を読みやすい表記へ整形する。
     func altitudeText(_ window: ViewingWindow) -> String {
-        L10n.format("最大高度 %.0f°", window.peakAltitude)
+        L10n.format("最大高度 %@", DisplayFormat.degrees(window.peakAltitude, fractionDigits: 0))
     }
 
     /// 見頃時刻を補足付きで表示する。

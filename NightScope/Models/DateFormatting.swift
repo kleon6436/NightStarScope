@@ -181,6 +181,9 @@ enum WeekLayout {
         return Array(symbols[offset...] + symbols[..<offset])
     }
 
+    /// 月表示グリッドのセル数（7 列 × 6 週）。どの月もこの数にそろえ、月を送っても高さが変わらないようにする。
+    static let gridCellCount = 42
+
     /// 月の 1 日の曜日（1=日曜 … 7=土曜）から、グリッドの先頭に置く空白セルの数を返す。
     static func leadingBlankCount(weekday: Int, firstWeekday: Int = localeFirstWeekday) -> Int {
         ((weekday - firstWeekday) % 7 + 7) % 7

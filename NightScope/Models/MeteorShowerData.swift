@@ -76,7 +76,7 @@ enum MeteorShowerCatalog {
             zhr: 120, symbol: "✦"
         ),
         MeteorShower(
-            id: "lyrids",        name: "こと座流星群",
+            id: "lyrids",        name: "4月こと座流星群",
             radiantRA: 271.4, radiantDec: 33.6,
             peakMonth:  4, peakDay: 22, activityDays: 3,
             activityStartMonth:  4, activityStartDay: 16,
@@ -84,7 +84,7 @@ enum MeteorShowerCatalog {
             zhr:  18, symbol: "✦"
         ),
         MeteorShower(
-            id: "eta_aquarids",  name: "みずがめ座流星群",
+            id: "eta_aquarids",  name: "みずがめ座η流星群",
             radiantRA: 338.0, radiantDec: -1.0,
             peakMonth:  5, peakDay:  6, activityDays: 5,
             activityStartMonth:  4, activityStartDay: 19,

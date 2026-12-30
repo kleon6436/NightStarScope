@@ -17,6 +17,9 @@ enum PrincipalMoonPhase: CaseIterable, Sendable {
         }
     }
 
+    /// 月相の値（0=新月, 0.25=上弦, 0.5=満月, 0.75=下弦）。`MoonPhaseGlyph` で描くときに使う。
+    var phase: Double { targetElongationDegrees / 360 }
+
     var name: String {
         switch self {
         case .new: return L10n.tr("新月")

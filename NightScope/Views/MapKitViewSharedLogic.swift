@@ -42,9 +42,23 @@ enum MapKitViewSharedLogic {
         mapView.setRegion(region, animated: false)
     }
 
+    /// 光害オーバーレイを表示状態に合わせる。
+    /// 非表示のあいだはオーバーレイ自体を外し、見えないタイルの描画（256px の PNG 生成）を走らせない。
+    /// 描画済みのタイルは `LightPollutionTileService` に残るため、再表示は速い。
     static func updateLightPollutionOverlayAlpha(on mapView: MKMapView, targetAlpha: CGFloat) {
-        if let overlay = mapView.overlays.first(where: { $0 is LightPollutionTileOverlay }),
-           let renderer = mapView.renderer(for: overlay) as? MKTileOverlayRenderer,
+        let existing = mapView.overlays.first(where: { $0 is LightPollutionTileOverlay })
+        guard targetAlpha > Config.hiddenOverlayAlpha else {
+            if let existing {
+                mapView.removeOverlay(existing)
+            }
+            return
+        }
+        guard let existing else {
+            // レンダラの透明度は delegate の `renderer(for:overlayAlpha:)` が設定する。
+            mapView.addOverlay(LightPollutionTileOverlay(urlTemplate: nil), level: .aboveRoads)
+            return
+        }
+        if let renderer = mapView.renderer(for: existing) as? MKTileOverlayRenderer,
            renderer.alpha != targetAlpha {
             renderer.alpha = targetAlpha
         }

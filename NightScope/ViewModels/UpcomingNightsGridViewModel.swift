@@ -217,7 +217,7 @@ final class UpcomingNightsGridViewModel {
 
     /// 天の川のピーク時刻と観測窓の長さ（例: "23:10・3.5時間"）。ウィンドウが無い夜は "—"。
     func milkyWayPeakText(night: NightSummary) -> String {
-        guard let window = night.bestViewingWindow else { return "—" }
+        guard let window = night.bestViewingWindow else { return Placeholder.dash }
         let peak = window.peakTime.nightTimeString(timeZone: night.timeZone)
         return "\(peak)・\(DisplayFormat.hours(window.duration / 3600))"
     }
@@ -253,7 +253,7 @@ final class UpcomingNightsGridViewModel {
         guard scoredNightCount >= 2 else { return nil }
         guard let pick, pick.isWorthHighlighting else { return nil }
         let presentation = forecastPresentation(for: pick.summary)
-        let window = pick.windowText ?? presentation.darkStartText ?? "—"
+        let window = pick.windowText ?? presentation.darkStartText ?? Placeholder.dash
         return L10n.format("狙い目: %@ %@", presentation.shortDateLabel, window)
     }
 
@@ -295,7 +295,7 @@ final class UpcomingNightsGridViewModel {
            ) {
             return text.isEmpty ? L10n.tr("天候不良") : text
         }
-        return night.darkRangeText.isEmpty ? "—" : night.darkRangeText
+        return night.darkRangeText.isEmpty ? Placeholder.dash : night.darkRangeText
     }
 
     /// カード全体の VoiceOver 用ラベルを作る。
@@ -307,9 +307,13 @@ final class UpcomingNightsGridViewModel {
             parts.append(L10n.format("月: %@", night.moonPhaseName))
             return parts.joined(separator: L10n.tr("list.separator"))
         }
-        if let idx = index { parts.append(L10n.format("星空指数%d", idx.score)) }
+        // 点数だけでは良し悪しが伝わらないため、画面のチップと同じ評価語を添える。
+        if let idx = index {
+            parts.append(L10n.format("星空指数%d", idx.score) + L10n.tr("list.separator") + idx.label)
+        }
         if hasReliableWeatherData(for: night, weather: weather), let w = weather {
             parts.append(L10n.format("天気%@", w.weatherLabel))
+            parts.append(L10n.format("雲量 %@", L10n.percent(w.avgCloudCover)))
             if let range = w.nightTemperatureRange {
                 parts.append(TemperatureFormat.accessibilityRange(high: range.upperBound, low: range.lowerBound))
             }

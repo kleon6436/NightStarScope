@@ -76,7 +76,19 @@ struct NightTimelineView: View {
 
     // MARK: - Track
 
+    /// 進行中の夜では現在時刻の線を引く。分が変わるたびに描き直せば足りる。
     private var track: some View {
+        TimelineView(.everyMinute) { timeline in
+            trackCanvas(now: timeline.date)
+        }
+        .frame(height: Metrics.trackHeight)
+        .overlay {
+            RoundedRectangle(cornerRadius: Layout.innerCornerRadius, style: .continuous)
+                .strokeBorder(borderColor, lineWidth: Metrics.hairline)
+        }
+    }
+
+    private func trackCanvas(now: Date) -> some View {
         Canvas { context, size in
             let shape = Path(
                 roundedRect: CGRect(origin: .zero, size: size),
@@ -89,12 +101,24 @@ struct NightTimelineView: View {
             drawTickMarks(in: context, size: size)
             drawMilkyWayBand(in: &context, size: size)
             drawCloudStrip(in: &context, size: size)
+            drawCurrentTimeMarker(in: context, size: size, now: now)
         }
-        .frame(height: Metrics.trackHeight)
-        .overlay {
-            RoundedRectangle(cornerRadius: Layout.innerCornerRadius, style: .continuous)
-                .strokeBorder(borderColor, lineWidth: Metrics.hairline)
-        }
+    }
+
+    /// 現在時刻の縦線。目盛り線と見分けられるよう太くし、上端に小さな印を付ける。
+    private func drawCurrentTimeMarker(in context: GraphicsContext, size: CGSize, now: Date) {
+        guard let fraction = model.currentTimeFraction(at: now) else { return }
+        // 帯の端では線の半分がクリップで欠けるため、内側へ寄せる。
+        let halfWidth = Metrics.currentTimeLineWidth / 2
+        let x = min(max(fraction * size.width, halfWidth), size.width - halfWidth)
+        var line = Path()
+        line.move(to: CGPoint(x: x, y: 0))
+        line.addLine(to: CGPoint(x: x, y: size.height))
+        context.stroke(line, with: .color(currentTimeColor), lineWidth: Metrics.currentTimeLineWidth)
+
+        let radius = Metrics.currentTimeDotRadius
+        let dot = CGRect(x: x - radius, y: 0, width: radius * 2, height: radius * 2)
+        context.fill(Path(ellipseIn: dot), with: .color(currentTimeColor))
     }
 
     /// 目盛りの時刻が帯のどこを指すかを細い縦線で示す。
@@ -172,6 +196,16 @@ struct NightTimelineView: View {
             height: Metrics.bandHeight
         )
         context.fill(Path(rect), with: .color(Metrics.milkyWayColor))
+
+        // 銀河中心がもっとも高くなる時刻を、バンドの下に小さな三角で示す。
+        let peakX = segment.peak * size.width
+        let half = Metrics.peakMarkerHalfWidth
+        var marker = Path()
+        marker.move(to: CGPoint(x: peakX - half, y: Metrics.bandHeight))
+        marker.addLine(to: CGPoint(x: peakX + half, y: Metrics.bandHeight))
+        marker.addLine(to: CGPoint(x: peakX, y: Metrics.bandHeight + Metrics.peakMarkerHeight))
+        marker.closeSubpath()
+        context.fill(marker, with: .color(Metrics.milkyWayColor))
     }
 
     /// 時間別サンプルをその時刻の前後の矩形に割り付け、雲量を濃さで表す。予報の無い時間帯は塗らない。
@@ -205,17 +239,10 @@ struct NightTimelineView: View {
             .font(.caption)
             .foregroundStyle(secondaryColor)
         } else {
-            // 1 行に収まらない幅では、縮めすぎて読めなくなる前に 2 行へ分ける。
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: Spacing.xs) {
-                    ForEach(legendItems) { item in
-                        legendLabel(item)
-                    }
-                }
-                VStack(alignment: .leading, spacing: Spacing.xxs) {
-                    ForEach(legendItems) { item in
-                        legendLabel(item)
-                    }
+            // 1 行に収まらない幅では、項目を縦に積まず、収まる分だけ並べて次の行へ送る。
+            LegendFlowLayout(horizontalSpacing: Spacing.xs, verticalSpacing: Spacing.xxs) {
+                ForEach(legendItems) { item in
+                    legendLabel(item)
                 }
             }
             .font(.caption)
@@ -245,6 +272,8 @@ struct NightTimelineView: View {
                 .overlay { shape.strokeBorder(swatchBorderColor, lineWidth: Metrics.hairline) }
         case .cloud:
             shape.fill(cloudColor.opacity(Metrics.cloudSwatchOpacity))
+        case .precipitation:
+            shape.fill(Metrics.precipitationColor)
         case .twilight:
             // 帯と同じ斜線にして、凡例と帯の対応を見た目でたどれるようにする。
             Canvas { context, size in
@@ -258,7 +287,7 @@ struct NightTimelineView: View {
     }
 
     private struct LegendItem: Identifiable {
-        enum Kind { case dark, milkyWay, cloud, twilight }
+        enum Kind { case dark, milkyWay, cloud, precipitation, twilight }
         let kind: Kind
         let text: String
         var id: Kind { kind }
@@ -274,6 +303,10 @@ struct NightTimelineView: View {
         }
         if let average = Self.averageCloudPercent(samples: model.cloudSamples) {
             items.append(LegendItem(kind: .cloud, text: L10n.format("雲 %@", L10n.percent(average))))
+        }
+        // 雨や雪の時間帯は雲の帯が青に変わる。色の意味を凡例でも示す。
+        if model.hasPrecipitation {
+            items.append(LegendItem(kind: .precipitation, text: L10n.tr("降水")))
         }
         if !model.twilightSegments.isEmpty {
             items.append(LegendItem(kind: .twilight, text: L10n.tr("薄明")))
@@ -335,20 +368,27 @@ struct NightTimelineView: View {
         }
     }
 
+    private var currentTimeColor: Color {
+        switch style {
+        case .onSky:     return .white
+        case .onSurface: return .accentColor
+        }
+    }
+
     // MARK: - Accessibility
 
     private var accessibilityLabel: String {
+        // 暗い時間が無い夜は「暗夜 暗い時間なし」と重ねず、そのまま伝える。
         var parts = [
-            L10n.format("暗夜 %@", model.darkRangeText ?? L10n.tr("暗い時間なし"))
+            model.darkRangeText.map { L10n.format("暗夜 %@", $0) } ?? L10n.tr("暗い時間なし")
         ]
         if let milkyWay = model.milkyWayRangeText {
             parts.append(L10n.format("天の川 %@", milkyWay))
         }
-        let samples = model.cloudSamples
-        if let average = Self.averageCloudPercent(samples: samples) {
+        if let average = Self.averageCloudPercent(samples: model.cloudSamples) {
             parts.append(L10n.format("雲 %@", L10n.percent(average)))
         }
-        if samples.contains(where: { $0.precipitationMM > 0 }) {
+        if model.hasPrecipitation {
             parts.append(L10n.tr("降水の見込みあり"))
         }
         let separator = L10n.tr("reason.separator")
@@ -368,9 +408,55 @@ struct NightTimelineView: View {
         static let bandHeight: CGFloat = 6
         static let hairline: CGFloat = 1
         static let hatchingSpacing: CGFloat = 8
+        static let currentTimeLineWidth: CGFloat = 2
+        static let currentTimeDotRadius: CGFloat = 3
+        static let peakMarkerHalfWidth: CGFloat = 4
+        static let peakMarkerHeight: CGFloat = 4
         /// 天文薄明が終わった時間帯。星図の夜空と同系の濃紺。
         static let darkFill = Color(red: 0.04, green: 0.07, blue: 0.19)
         /// 天の川バンド。要約カードのアクセントと合わせる。
         static let milkyWayColor = Color.indigo.opacity(0.9)
+    }
+}
+
+/// 凡例の項目を左から並べ、幅を超える項目から次の行へ送るレイアウト。
+private struct LegendFlowLayout: SwiftUI.Layout {
+    let horizontalSpacing: CGFloat
+    let verticalSpacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: LayoutSubviews, cache: inout Void) -> CGSize {
+        let rows = arrange(subviews: subviews, maxWidth: proposal.width ?? .infinity)
+        return CGSize(width: rows.width, height: rows.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: LayoutSubviews, cache: inout Void) {
+        let rows = arrange(subviews: subviews, maxWidth: bounds.width)
+        for (subview, origin) in zip(subviews, rows.origins) {
+            subview.place(
+                at: CGPoint(x: bounds.minX + origin.x, y: bounds.minY + origin.y),
+                proposal: ProposedViewSize(width: bounds.width, height: nil)
+            )
+        }
+    }
+
+    private func arrange(subviews: LayoutSubviews, maxWidth: CGFloat) -> (origins: [CGPoint], width: CGFloat, height: CGFloat) {
+        var origins: [CGPoint] = []
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var usedWidth: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > 0, x + size.width > maxWidth {
+                x = 0
+                y += rowHeight + verticalSpacing
+                rowHeight = 0
+            }
+            origins.append(CGPoint(x: x, y: y))
+            x += size.width + horizontalSpacing
+            rowHeight = max(rowHeight, size.height)
+            usedWidth = max(usedWidth, x - horizontalSpacing)
+        }
+        return (origins, usedWidth, y + rowHeight)
     }
 }

@@ -43,7 +43,7 @@ struct NightVerdictPresentation {
 
     // MARK: - Reason
 
-    /// 優先度順（天気 → 月 → 結露）に節を集め、先頭 2 節だけを採用する。
+    /// 優先度順（暗い時間なし → 天気 → 月 → 結露）に節を集め、先頭 2 節だけを採用する。
     /// 根拠: 3 節以上は読み飛ばされるため、判断に効く情報だけを残す。
     private static func makeReason(
         tier: StarGazingIndex.Tier?,
@@ -52,6 +52,11 @@ struct NightVerdictPresentation {
         hasReliableWeather: Bool
     ) -> String {
         var clauses: [String] = []
+
+        // 暗い時間が無い夜は指数が 0 になる。快晴でも不向きと出る理由を最初に伝える。
+        if summary.totalDarkHours <= 0 {
+            clauses.append(L10n.tr("暗い時間なし"))
+        }
 
         if hasReliableWeather, let weather {
             clauses.append(weatherClause(weather))
@@ -107,8 +112,11 @@ struct NightTimelineModel {
     /// 夜の長さに応じて 1〜6 時間刻みになる。描画中に何度も参照されるため生成時に 1 回だけ組み立てる。
     let tickLabels: [(fraction: Double, text: String)]
 
+    /// 軸内に収まる時間別天気サンプル（時刻順）。
+    /// 凡例・読み上げ・描画から何度も参照されるため生成時に 1 回だけ絞り込む。
+    let cloudSamples: [(fraction: Double, cloudCoverPercent: Double, precipitationMM: Double)]
+
     private let summary: NightSummary
-    private let nighttimeHours: [HourlyWeather]
     private let timeZone: TimeZone
 
     /// - Parameters:
@@ -121,7 +129,6 @@ struct NightTimelineModel {
         axisEndHour: Int? = nil
     ) {
         self.summary = summary
-        self.nighttimeHours = nighttimeHours
         let timeZone = summary.timeZone
         self.timeZone = timeZone
 
@@ -141,6 +148,16 @@ struct NightTimelineModel {
             calendar: calendar,
             timeZone: timeZone
         )
+        let totalSeconds = axis.end.timeIntervalSince(axis.start)
+        self.cloudSamples = nighttimeHours
+            .filter { $0.date >= axis.start && $0.date <= axis.end }
+            .sorted { $0.date < $1.date }
+            .map { hour in
+                let fraction = totalSeconds > 0
+                    ? min(max(hour.date.timeIntervalSince(axis.start) / totalSeconds, 0), 1)
+                    : 0
+                return (fraction, hour.cloudCoverPercent, hour.precipitationMM)
+            }
     }
 
     // MARK: - Axis
@@ -227,12 +244,15 @@ struct NightTimelineModel {
         )
     }
 
-    /// 軸内に収まる時間別天気サンプル（時刻順）。
-    var cloudSamples: [(fraction: Double, cloudCoverPercent: Double, precipitationMM: Double)] {
-        nighttimeHours
-            .filter { $0.date >= axisStart && $0.date <= axisEnd }
-            .sorted { $0.date < $1.date }
-            .map { (fraction(of: $0.date), $0.cloudCoverPercent, $0.precipitationMM) }
+    /// 降水が見込まれる時間帯があるか。帯では雲の色が降水色に変わるため、凡例と読み上げで知らせる。
+    var hasPrecipitation: Bool {
+        cloudSamples.contains { $0.precipitationMM > 0 }
+    }
+
+    /// 現在時刻が軸の内側にあれば、その位置の比率を返す。別の夜や日中は nil。
+    func currentTimeFraction(at now: Date) -> Double? {
+        guard totalSeconds > 0, now >= axisStart, now <= axisEnd else { return nil }
+        return fraction(of: now)
     }
 
     /// 雲ストリップの塗り区間。各サンプルはその時刻の前後 30 分だけを覆う。

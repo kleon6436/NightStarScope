@@ -187,6 +187,8 @@ final class LunarCalendarViewModelTests: XCTestCase {
         XCTAssertNotEqual(firstNight, tokyoFirstNight)
         XCTAssertEqual(firstNight, localDate(2026, 10, 1, in: losAngeles))
         XCTAssertEqual(viewModel.days.compactMap { $0 }.count, 31)
+        // 月を送っても高さが変わらないよう、常に 6 週分のセルを返す。
+        XCTAssertEqual(viewModel.days.count, WeekLayout.gridCellCount)
     }
 
     func test_southernLatitude_setsHemisphereFlag() async {

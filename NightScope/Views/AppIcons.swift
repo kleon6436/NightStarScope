@@ -33,13 +33,14 @@ enum AppIcons {
         static let illumination     = "circle.lefthalf.filled"
         static let moonlightLow     = "moon"
         static let moonlightModerate = "moon.haze"
-        static let moonlightHigh    = "sun.max"
+        static let moonlightHigh    = "moon.fill"
     }
     enum Weather {
         static let cloud              = "cloud"
         static let cloudFill          = "cloud.fill"
-        static let sunMaxFill         = "sun.max.fill"
-        static let cloudSunFill       = "cloud.sun.fill"
+        // 天気はすべて夜間の集計のため、晴天は太陽ではなく月で表す。
+        static let clearNightFill     = "moon.stars.fill"
+        static let partlyCloudyNightFill = "cloud.moon.fill"
         static let cloudFogFill       = "cloud.fog.fill"
         static let cloudDrizzleFill   = "cloud.drizzle.fill"
         static let cloudRainFill      = "cloud.rain.fill"

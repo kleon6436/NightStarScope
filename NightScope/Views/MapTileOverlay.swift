@@ -1,6 +1,7 @@
 import MapKit
 import ImageIO
 import CoreGraphics
+import SwiftUI
 
 // MARK: - ViewportBox
 
@@ -252,5 +253,42 @@ final class LightPollutionTileOverlay: MKTileOverlay {
         CGImageDestinationAddImage(dest, cgImage, nil)
         guard CGImageDestinationFinalize(dest) else { return nil }
         return mutableData as Data
+    }
+}
+
+// MARK: - LightPollutionLegend
+
+/// 光害マップの色の読み方を示す凡例。タイルと同じ `BortleScale` の色を、暗い空から明るい空の順に並べる。
+struct LightPollutionLegend: View {
+    /// タイルに現れる Bortle クラス。真の暗天（クラス 1 相当）は透明で描かれるため 2 から始める。
+    static let displayedClasses = Array(2...9)
+
+    private enum Metrics {
+        static let barHeight: CGFloat = 8
+        static let segmentSpacing: CGFloat = 1
+        static let borderWidth: CGFloat = 0.5
+    }
+
+    var body: some View {
+        HStack(spacing: Spacing.xs) {
+            Text("暗い空")
+            HStack(spacing: Metrics.segmentSpacing) {
+                ForEach(Self.displayedClasses, id: \.self) { bortleClass in
+                    Rectangle()
+                        .fill(BortleScale.color(for: Double(bortleClass)))
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: Metrics.barHeight)
+            .clipShape(Capsule())
+            // 両端の色（濃紺・白に近い色）がカード面に溶けないよう、細い縁を付ける。
+            .overlay(Capsule().strokeBorder(.separator, lineWidth: Metrics.borderWidth))
+            Text("明るい空")
+        }
+        .font(.caption2)
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(L10n.tr("光害マップの凡例: 青いほど空が暗く、黄色から赤、白に近いほど空が明るい"))
     }
 }

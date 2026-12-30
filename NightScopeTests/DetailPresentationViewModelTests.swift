@@ -392,7 +392,7 @@ final class NightWeatherCardViewModelTests: XCTestCase {
 
     func test_formatWindSpeed_defaultKmh() {
         let vm = NightWeatherCardViewModel()
-        UserDefaults.standard.set(WindSpeedUnit.kmh.rawValue, forKey: "windSpeedUnit")
+        UserDefaults.standard.set(WindSpeedUnit.kmh.rawValue, forKey: AppSettingsKeys.windSpeedUnit)
         XCTAssertEqual(vm.formatWindSpeed(36.0), WindSpeedUnit.kmh.format(36.0))
     }
 
@@ -446,7 +446,7 @@ final class NightWeatherCardViewModelTests: XCTestCase {
                 isForecastOutOfRange: false,
                 isCoverageIncomplete: false
             ),
-            L10n.tr("天気 夜間: 不明、データなし、10日以内のみ")
+            L10n.tr("天気 夜間: 天気データなし、予報は10日先までです")
         )
     }
 
@@ -526,7 +526,12 @@ final class WeatherPresentationTests: XCTestCase {
     }
 
     func test_color_mappingRepresentativeCases() {
-        XCTAssertEqual(WeatherPresentation.color(forWeatherCode: 0), .yellow)
+        // 天気は夜間の集計なので、晴れは太陽の黄色ではなく月・星の色で示す。
+        XCTAssertEqual(WeatherPresentation.color(forWeatherCode: 0), .celestialAccent)
+        XCTAssertEqual(
+            makeDayWeatherSummary(cloudCover: 0, weatherCode: 0).weatherIconName,
+            AppIcons.Weather.clearNightFill
+        )
         XCTAssertEqual(WeatherPresentation.color(forWeatherCode: 61), .blue)
         XCTAssertEqual(WeatherPresentation.color(forWeatherCode: 95), .orange)
     }
@@ -593,7 +598,30 @@ final class DarkTimeCardViewModelTests: XCTestCase {
     func test_noWeather_hasRange_available() {
         let summary = makeNightSummary(withWindow: true)
         let vm = DarkTimeCardViewModel(summary: summary, weather: nil)
-        XCTAssertEqual(vm.accessibilityLabel, L10n.format("観測可能時間: %@", vm.displayText))
+        XCTAssertTrue(vm.accessibilityLabel.hasPrefix(L10n.format("観測可能時間: %@", vm.displayText)))
+    }
+
+    func test_darkHoursText_labelsDurationAndIsReadAloud() throws {
+        // 時間帯（天気込み）と暗い時間の長さは別の量なので、長さには必ず見出しを付ける。
+        let summary = makeNightSummary(withWindow: true)
+        let vm = DarkTimeCardViewModel(summary: summary, weather: nil)
+        guard summary.totalDarkHours > 0 else {
+            XCTAssertNil(vm.darkHoursText)
+            return
+        }
+        let text = try XCTUnwrap(vm.darkHoursText)
+        XCTAssertEqual(text, L10n.format("暗い時間 %@", DisplayFormat.hours(summary.totalDarkHours)))
+        XCTAssertTrue(vm.accessibilityLabel.hasSuffix(text))
+    }
+
+    func test_darkHoursText_isNilWithoutDarkHours() {
+        XCTAssertNil(DarkTimeCardViewModel(summary: .placeholder, weather: nil).darkHoursText)
+    }
+
+    func test_shortDateTemplate_usesMonthNameOutsideNumericMonthLanguages() {
+        XCTAssertEqual(ForecastCardPresentation.shortDateTemplate(locale: Locale(identifier: "ja_JP")), "MEd")
+        XCTAssertEqual(ForecastCardPresentation.shortDateTemplate(locale: Locale(identifier: "en_JP")), "MMMEd")
+        XCTAssertEqual(ForecastCardPresentation.shortDateTemplate(locale: Locale(identifier: "en_US")), "MMMEd")
     }
 
     func test_heavyClouds_returnsWeatherAwareText() {
@@ -614,7 +642,7 @@ final class ViewingWindowsSectionViewModelTests: XCTestCase {
         let summary = makeNightSummary(withWindow: true)
         let vm = ViewingWindowsSectionViewModel()
         let window = summary.viewingWindows[0]
-        XCTAssertEqual(vm.altitudeText(window), L10n.format("最大高度 %.0f°", window.peakAltitude))
+        XCTAssertEqual(vm.altitudeText(window), L10n.format("最大高度 %@", DisplayFormat.degrees(window.peakAltitude, fractionDigits: 0)))
     }
 
     func test_windowTimeText_joinsStartAndEndWithCatalogSeparator() {

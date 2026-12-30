@@ -58,11 +58,13 @@ struct TonightHeroView: View {
                 scoreStatus
             }
         } else {
+            // 評価チップは点数のすぐ隣に置く。右端へ離すと、広い画面で何の評価か分かりにくい。
             HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
                 scoreText
                 maxScoreText
-                Spacer(minLength: 0)
                 scoreStatus
+                    .padding(.leading, Spacing.xxs)
+                Spacer(minLength: 0)
             }
         }
     }

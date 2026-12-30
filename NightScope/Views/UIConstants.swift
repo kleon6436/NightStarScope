@@ -117,6 +117,13 @@ enum CardVisual {
     static let trackOpacity: Double = 0.12
 }
 
+// MARK: - Interaction
+
+enum Interaction {
+    /// ポインタを載せた行に重ねる塗りの濃さ。
+    static let hoverFillOpacity: Double = 0.06
+}
+
 // MARK: - Animation
 
 extension Animation {

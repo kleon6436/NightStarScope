@@ -45,7 +45,7 @@ final class TonightViewsTests: XCTestCase {
         // テストホストのロケールに依存しないよう、期待値も翻訳経由で組み立てる。
         XCTAssertEqual(
             items.map(\.label),
-            [L10n.tr("星空"), L10n.tr("気象"), L10n.tr("光害")]
+            [L10n.tr("index.breakdown.sky"), L10n.tr("気象"), L10n.tr("光害")]
         )
         XCTAssertEqual(items.map(\.valueText), ["25/30", "32/40", "18/30"])
         XCTAssertEqual(items.map(\.maxScore), [30, 40, 30])

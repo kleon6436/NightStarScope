@@ -73,6 +73,12 @@ final class ViewHelperTests: XCTestCase {
         XCTAssertEqual(DetailErrorOverlay.conciseMessage("12:30 に失敗"), "12:30 に失敗")
     }
 
+    /// サイドバーとダッシュボードで同じ地点の Bortle が「4」と「4.3」に食い違わないよう、桁数は 1 桁に固定する。
+    func test_bortle_alwaysShowsOneFractionDigit() {
+        XCTAssertEqual(DisplayFormat.bortle(4), L10n.number(4, fractionDigits: 1))
+        XCTAssertEqual(DisplayFormat.bortle(4.26), L10n.number(4.3, fractionDigits: 1))
+    }
+
     func test_hours_usesLocaleUnitAndFixedFractionDigits() {
         XCTAssertEqual(DisplayFormat.hours(8, locale: Locale(identifier: "ja_JP")), "8.0時間")
         XCTAssertEqual(DisplayFormat.hours(8, locale: Locale(identifier: "en_US")), "8.0 hr")

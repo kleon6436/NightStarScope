@@ -5,9 +5,9 @@ import SwiftUI
 extension MoonPhase.MoonlightLevel {
     var label: String {
         switch self {
-        case .low: return L10n.tr("月明かりほぼなし")
-        case .moderate: return L10n.tr("月明かりやや明るい")
-        case .high: return L10n.tr("月明かり強い")
+        case .low: return L10n.tr("月明かりはほぼなし")
+        case .moderate: return L10n.tr("月明かりがやや明るい")
+        case .high: return L10n.tr("月明かりが強い")
         }
     }
 
@@ -37,8 +37,13 @@ struct LunarCalendarView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.sm) {
             LunarCalendarHeader(viewModel: viewModel)
-            LunarPhaseEventList(events: viewModel.phaseEvents, timeZone: viewModel.timeZone)
+            LunarPhaseEventList(
+                events: viewModel.phaseEvents,
+                timeZone: viewModel.timeZone,
+                isSouthernHemisphere: viewModel.isSouthernHemisphere
+            )
             LunarCalendarGrid(viewModel: viewModel)
+                .monthSwipe { viewModel.shiftMonth(by: $0) }
             LunarCalendarLegend()
         }
         .dynamicTypeSize(...LunarCalendarStyle.maximumTypeSize)
@@ -47,38 +52,26 @@ struct LunarCalendarView: View {
 
 // MARK: - Header
 
+/// 月名を左に、月送りと「今日」を右にまとめる。
+/// 月名を中央に置くと、右側だけにある「今日」の分だけ中央からずれて見えるため。
 private struct LunarCalendarHeader: View {
     let viewModel: LunarCalendarViewModel
 
     var body: some View {
-        HStack {
-            Button { viewModel.shiftMonth(by: -1) } label: {
-                Image(systemName: AppIcons.Controls.chevronLeft)
-                    .font(.body.bold())
-                    .frame(width: LunarCalendarStyle.navigationButtonSize, height: LunarCalendarStyle.navigationButtonSize)
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-            .disabled(!viewModel.canShiftBackward)
-            .accessibilityLabel(L10n.tr("前の月"))
-
-            Spacer()
-
+        HStack(spacing: Spacing.xxs) {
             Text(DateFormatters.monthTitleString(from: viewModel.displayMonth, timeZone: viewModel.timeZone))
-                .font(.headline)
+                .font(.title3.weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
                 .accessibilityAddTraits(.isHeader)
 
-            Spacer()
+            Spacer(minLength: Spacing.xs)
 
-            Button { viewModel.shiftMonth(by: 1) } label: {
-                Image(systemName: AppIcons.Controls.chevronRight)
-                    .font(.body.bold())
-                    .frame(width: LunarCalendarStyle.navigationButtonSize, height: LunarCalendarStyle.navigationButtonSize)
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-            .disabled(!viewModel.canShiftForward)
-            .accessibilityLabel(L10n.tr("次の月"))
+            monthButton(
+                systemImage: AppIcons.Controls.chevronLeft,
+                label: L10n.tr("前の月"),
+                isEnabled: viewModel.canShiftBackward
+            ) { viewModel.shiftMonth(by: -1) }
 
             Button(action: viewModel.goToToday) {
                 Text(L10n.tr("今日"))
@@ -87,34 +80,69 @@ private struct LunarCalendarHeader: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
+
+            monthButton(
+                systemImage: AppIcons.Controls.chevronRight,
+                label: L10n.tr("次の月"),
+                isEnabled: viewModel.canShiftForward
+            ) { viewModel.shiftMonth(by: 1) }
         }
+    }
+
+    private func monthButton(
+        systemImage: String,
+        label: String,
+        isEnabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.body.bold())
+                .frame(width: LunarCalendarStyle.navigationButtonSize, height: LunarCalendarStyle.navigationButtonSize)
+                // 記号の線だけでなく、枠全体を押せるようにする。
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+        .disabled(!isEnabled)
+        .accessibilityLabel(label)
     }
 }
 
 // MARK: - Phase Event List
 
-/// 表示月の主要月相をアイコンと実際の日時で並べる。
+/// 表示月の主要月相を、月の形と実際の日時で並べる。
+/// 月相名と日時を 2 行に分けて組み、どの言語でも 1 項目が折り返さない幅に収める。
 struct LunarPhaseEventList: View {
     let events: [LunarPhaseEvent]
     let timeZone: TimeZone
+    var isSouthernHemisphere = false
 
     private let columns = [GridItem(.adaptive(minimum: LunarCalendarStyle.eventMinimumWidth), alignment: .leading)]
 
     var body: some View {
         LazyVGrid(columns: columns, alignment: .leading, spacing: Spacing.xs) {
             ForEach(events, id: \.date) { event in
-                Label {
-                    Text(L10n.format(
-                        "%@ %@ %@",
-                        event.kind.name,
-                        DateFormatters.monthDayString(from: event.date, timeZone: timeZone),
-                        DateFormatters.nightTimeString(from: event.date, timeZone: timeZone)
-                    ))
-                    .font(.footnote.monospacedDigit())
-                } icon: {
-                    Image(systemName: event.kind.icon)
-                        .foregroundStyle(Color.celestialAccent)
+                let dateText = DateFormatters.monthDayString(from: event.date, timeZone: timeZone)
+                let timeText = DateFormatters.nightTimeString(from: event.date, timeZone: timeZone)
+                HStack(spacing: Spacing.xs) {
+                    // 日セルと同じ描き方にして、明るい側が光っている側だと一貫して読めるようにする。
+                    MoonPhaseGlyph(
+                        phase: event.kind.phase,
+                        isSouthernHemisphere: isSouthernHemisphere,
+                        size: LunarCalendarStyle.eventGlyphSize
+                    )
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(event.kind.name)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text(L10n.format("%@ %@", dateText, timeText))
+                            .font(.footnote.monospacedDigit())
+                    }
+                    .lineLimit(1)
                 }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(L10n.format("%@ %@ %@", event.kind.name, dateText, timeText))
             }
         }
     }
@@ -192,8 +220,10 @@ struct LunarCalendarDayCell: View {
 
     var body: some View {
         Button(action: onTap) {
-            VStack(spacing: 2) {
-                HStack(spacing: 2) {
+            // どのセルも「日付・月・月齢」の 3 段だけにして、行内で縦位置をそろえる。
+            // 主要月相の夜は段を足さず、月のまわりの輪で示す。
+            VStack(spacing: LunarCalendarStyle.cellLineSpacing) {
+                HStack(spacing: LunarCalendarStyle.cellLineSpacing) {
                     Text("\(dayNumber)")
                         .font(.caption.weight(isToday ? .bold : .regular))
                     if day.isDarkNight {
@@ -204,15 +234,11 @@ struct LunarCalendarDayCell: View {
                     }
                 }
                 MoonPhaseGlyph(phase: day.phase, isSouthernHemisphere: isSouthernHemisphere, size: LunarCalendarStyle.glyphSize)
+                    .principalPhaseRing(isVisible: day.principalEvent != nil)
                 if showsMoonAge {
                     Text(day.moonAge.formatted(.number.precision(.fractionLength(1))))
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(Color.secondary)
-                }
-                if let event = day.principalEvent {
-                    Image(systemName: event.kind.icon)
-                        .font(.caption2)
-                        .foregroundStyle(Color.celestialAccent)
                 }
             }
             .foregroundStyle(Color.primary)
@@ -222,7 +248,7 @@ struct LunarCalendarDayCell: View {
             .overlay {
                 if isToday {
                     RoundedRectangle(cornerRadius: Layout.smallCornerRadius)
-                        .strokeBorder(Color.accentColor, lineWidth: 1.5)
+                        .strokeBorder(Color.accentColor, lineWidth: LunarCalendarStyle.todayStrokeWidth)
                 }
             }
             .contentShape(Rectangle())
@@ -238,9 +264,9 @@ struct LunarCalendarDayCell: View {
         let shape = RoundedRectangle(cornerRadius: Layout.smallCornerRadius)
         if isSelected {
             // 月の輝面が埋もれないよう、選択中も淡い塗りにとどめる。
-            shape.fill(Color.accentColor.opacity(0.3))
+            shape.fill(Color.accentColor.opacity(LunarCalendarStyle.selectedFillOpacity))
         } else if day.isDarkNight {
-            shape.fill(Color.indigo.opacity(0.18))
+            shape.fill(Color.indigo.opacity(LunarCalendarStyle.darkNightFillOpacity))
         } else {
             shape.fill(Color.clear)
         }
@@ -274,9 +300,26 @@ private struct LunarCalendarLegend: View {
     private var items: some View {
         Label(L10n.tr("暗い夜（月明かりほぼなし）"), systemImage: AppIcons.Astronomy.darkNight)
             .labelStyle(LegendLabelStyle(tint: .indigo))
-        ForEach(PrincipalMoonPhase.allCases, id: \.self) { kind in
-            Label(kind.name, systemImage: kind.icon)
-                .labelStyle(LegendLabelStyle(tint: .celestialAccent))
+        // 日セルの輪と同じ形を見本にする。どの月相かは上の一覧が日時つきで示す。
+        HStack(spacing: Spacing.xxs) {
+            Circle()
+                .strokeBorder(Color.celestialAccent, lineWidth: LunarCalendarStyle.principalRingWidth)
+                .frame(width: LunarCalendarStyle.legendRingSize, height: LunarCalendarStyle.legendRingSize)
+                .accessibilityHidden(true)
+            Text(L10n.tr("主要な月相の夜"))
+        }
+    }
+}
+
+private extension View {
+    /// 新月・上弦・満月・下弦を迎える夜の印。月の形そのものは隠さず、外側に輪を重ねる。
+    func principalPhaseRing(isVisible: Bool) -> some View {
+        overlay {
+            if isVisible {
+                Circle()
+                    .strokeBorder(Color.celestialAccent, lineWidth: LunarCalendarStyle.principalRingWidth)
+                    .padding(-LunarCalendarStyle.principalRingOutset)
+            }
         }
     }
 }
@@ -312,16 +355,18 @@ struct LunarNightDetailPanel: View {
                     Text(day.principalEvent?.kind.name ?? MoonPhase.name(phase: day.phase))
                         .font(.title2.weight(.semibold))
                     if let event = day.principalEvent {
+                        // 見出しが月相名なので、ここでは迎える時刻だけを添える。
                         Label(
-                            L10n.format(
-                                "%@ %@",
-                                event.kind.name,
-                                DateFormatters.nightTimeString(from: event.date, timeZone: timeZone)
-                            ),
-                            systemImage: event.kind.icon
+                            DateFormatters.nightTimeString(from: event.date, timeZone: timeZone),
+                            systemImage: AppIcons.Observation.clock
                         )
                         .font(.footnote.monospacedDigit())
                         .foregroundStyle(.secondary)
+                        .accessibilityLabel(L10n.format(
+                            "%@ %@",
+                            event.kind.name,
+                            DateFormatters.nightTimeString(from: event.date, timeZone: timeZone)
+                        ))
                     }
                 }
             }
@@ -369,7 +414,17 @@ enum LunarCalendarStyle {
     static let cellMinHeight: CGFloat = 64
     static let glyphSize: CGFloat = 22
     static let detailGlyphSize: CGFloat = 64
-    static let eventMinimumWidth: CGFloat = 150
+    /// 主要月相 1 項目の最小幅。月相名と「12月31日 03:58」がそれぞれ 1 行に収まる幅。
+    static let eventMinimumWidth: CGFloat = 116
+    static let eventGlyphSize: CGFloat = 18
+    static let cellLineSpacing: CGFloat = 2
+    static let todayStrokeWidth: CGFloat = 1.5
+    static let selectedFillOpacity: Double = 0.3
+    static let darkNightFillOpacity: Double = 0.18
+    static let principalRingWidth: CGFloat = 1.5
+    /// 輪を月の縁から離す量。月の輪郭と重ねると新月の縁と見分けにくい。
+    static let principalRingOutset: CGFloat = 3
+    static let legendRingSize: CGFloat = 12
 }
 
 // MARK: - Preview
