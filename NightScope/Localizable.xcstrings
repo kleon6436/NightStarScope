@@ -7,31 +7,6 @@
     " " : {
 
     },
-    "%@ の設定画面を開きます" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Opens %@ settings."
-          }
-        }
-      }
-    },
-    "%@の夜" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Night of %@"
-          }
-        }
-      }
-    },
-    "-180°" : {
-
-    },
     "\"%@\" の検索に失敗しました。%@" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -39,281 +14,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Failed to search for \"%1$@\". %2$@"
-          }
-        }
-      }
-    },
-    "この夜の空模様を見る" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "View this night’s sky"
-          }
-        }
-      }
-    },
-    "この夜を選択して時間別の雲量を開きます" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Selects this night and shows hourly cloud cover."
-          }
-        }
-      }
-    },
-    "この端末ではモーションセンサーを利用できません" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The motion sensor is unavailable on this device."
-          }
-        }
-      }
-    },
-    "ジャイロモード中に実景と星図を重ねるには、設定から %@ のカメラアクセスを許可してください。" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Allow %@ camera access in Settings to overlay the live view in gyro mode."
-          }
-        }
-      }
-    },
-    "ジャイロ操作を利用できません" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Gyro control unavailable"
-          }
-        }
-      }
-    },
-    "センサーを起動中…" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Starting sensor…"
-          }
-        }
-      }
-    },
-    "モーションセンサーを利用できないため、タッチ操作で星空を表示しています。" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The motion sensor is unavailable, so the star map is shown with touch control."
-          }
-        }
-      }
-    },
-    "一覧でこの夜を選択します" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Selects this night in the list."
-          }
-        }
-      }
-    },
-    "今夜に戻る" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Back to tonight"
-          }
-        }
-      }
-    },
-    "夜間の雲量 %d〜%d%%" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Night cloud cover %d–%d%%"
-          }
-        }
-      }
-    },
-    "暗い夜（月明かりほぼなし）" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dark night (little moonlight)"
-          }
-        }
-      }
-    },
-    "月の満ち欠けと月明かりの少ない夜" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Moon phases and nights with little moonlight"
-          }
-        }
-      }
-    },
-    "月の満ち欠けを月ごとに表示するウィンドウを開きます" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Opens a window showing the moon phases for each month"
-          }
-        }
-      }
-    },
-    "月明かりほぼなし" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Little moonlight"
-          }
-        }
-      }
-    },
-    "月明かりやや明るい" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Some moonlight"
-          }
-        }
-      }
-    },
-    "月明かり強い" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Strong moonlight"
-          }
-        }
-      }
-    },
-    "月齢カレンダー" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Moon Phase Calendar"
-          }
-        }
-      }
-    },
-    "月齢カレンダーを表示" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Show Moon Phase Calendar"
-          }
-        }
-      }
-    },
-    "現在の向きで補正しました" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Calibrated to the current direction."
-          }
-        }
-      }
-    },
-    "空模様タブで詳細を表示します" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Opens details in the Tonight tab."
-          }
-        }
-      }
-    },
-    "詳細を見る" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "View details"
-          }
-        }
-      }
-    },
-    "読み込み中" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Loading"
-          }
-        }
-      }
-    },
-    "輝面比 %@" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Illumination %@"
-          }
-        }
-      }
-    },
-    "降水" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Precipitation"
-          }
-        }
-      }
-    },
-    "降水の見込みあり" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Precipitation expected"
           }
         }
       }
@@ -379,17 +79,6 @@
     "%@" : {
 
     },
-    "%@ 〜 翌朝" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ – next morning"
-          }
-        }
-      }
-    },
     "%@ 〜 %@" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -397,6 +86,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%1$@ – %2$@"
+          }
+        }
+      }
+    },
+    "%@ 〜 翌朝" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ – next morning"
           }
         }
       }
@@ -419,6 +119,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%1$@ in %2$d d"
+          }
+        }
+      }
+    },
+    "%@ について" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "About %@"
+          }
+        }
+      }
+    },
+    "%@ の設定画面を開きます" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opens %@ settings."
           }
         }
       }
@@ -571,6 +293,17 @@
         }
       }
     },
+    "%@の夜" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Night of %@"
+          }
+        }
+      }
+    },
     "%@活動中" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -589,6 +322,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%d"
+          }
+        }
+      }
+    },
+    "%d/%d 件を選択中" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%d of %d selected"
+          }
+        }
+      }
+    },
+    "%d件まで選択できます" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Up to %d locations can be selected"
           }
         }
       }
@@ -660,9 +415,6 @@
           }
         }
       }
-    },
-    "180°" : {
-
     },
     "Apple Weather" : {
       "extractionState" : "manual",
@@ -950,19 +702,36 @@
         }
       }
     },
-    "N" : {
-
-    },
-    "%@ について" : {
+    "list.separator" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "About %@"
+            "value" : ", "
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "、"
           }
         }
       }
+    },
+    "macOS・iPhone でお気に入りを共有します。切り替えは %@ を次に起動したときに反映されます。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shares favorites between macOS and iPhone. The switch takes effect the next time %@ is launched."
+          }
+        }
+      }
+    },
+    "N" : {
+
     },
     "observation.mode.change" : {
       "extractionState" : "manual",
@@ -1332,70 +1101,22 @@
         }
       }
     },
-    "list.separator" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : ", "
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "、"
-          }
-        }
-      }
+    "S" : {
+
     },
-    "starmap.kind.star" : {
+    "starmap.kind.galacticCenter" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Star"
+            "value" : "Galactic center"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "恒星"
-          }
-        }
-      }
-    },
-    "starmap.kind.planet" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Planet"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "惑星"
-          }
-        }
-      }
-    },
-    "starmap.kind.moon" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Moon"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "月"
+            "value" : "銀河系の中心"
           }
         }
       }
@@ -1417,25 +1138,56 @@
         }
       }
     },
-    "starmap.kind.galacticCenter" : {
+    "starmap.kind.moon" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Galactic center"
+            "value" : "Moon"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "銀河系の中心"
+            "value" : "月"
           }
         }
       }
     },
-    "S" : {
-
+    "starmap.kind.planet" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Planet"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "惑星"
+          }
+        }
+      }
+    },
+    "starmap.kind.star" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Star"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "恒星"
+          }
+        }
+      }
     },
     "Unknown" : {
       "extractionState" : "manual",
@@ -2707,6 +2459,105 @@
         }
       }
     },
+    "この変更はまだ反映されていません。%@ を再起動してください。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This change has not taken effect yet. Restart %@ to apply it."
+          }
+        }
+      }
+    },
+    "この夜の惑星" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Planets This Night"
+          }
+        }
+      }
+    },
+    "この夜の空模様を見る" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "View this night’s sky"
+          }
+        }
+      }
+    },
+    "この夜の観測データがありません" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No observing data for this night"
+          }
+        }
+      }
+    },
+    "この夜はやや不向き" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not ideal this night"
+          }
+        }
+      }
+    },
+    "この夜は星見に不向き" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Poor night for stargazing"
+          }
+        }
+      }
+    },
+    "この夜は星見向き" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Good night for stargazing"
+          }
+        }
+      }
+    },
+    "この夜は見えません" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not visible this night"
+          }
+        }
+      }
+    },
+    "この夜を選択して時間別の雲量を開きます" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selects this night and shows hourly cloud cover."
+          }
+        }
+      }
+    },
     "この日は天気予報の対象外です" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2736,6 +2587,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The rear camera is unavailable in this environment, so the standard star map background is shown."
+          }
+        }
+      }
+    },
+    "この端末ではモーションセンサーを利用できません" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The motion sensor is unavailable on this device."
           }
         }
       }
@@ -2916,6 +2778,17 @@
         }
       }
     },
+    "システム設定を開く" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open System Settings"
+          }
+        }
+      }
+    },
     "しばらくお待ちください" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2938,6 +2811,17 @@
         }
       }
     },
+    "ジャイロモード中に実景と星図を重ねるには、設定から %@ のカメラアクセスを許可してください。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow %@ camera access in Settings to overlay the live view in gyro mode."
+          }
+        }
+      }
+    },
     "ジャイロ操作に切り替える" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2956,6 +2840,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Enable gyro controls to use this."
+          }
+        }
+      }
+    },
+    "ジャイロ操作を利用できません" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gyro control unavailable"
           }
         }
       }
@@ -3087,6 +2982,17 @@
         }
       }
     },
+    "センサーを起動中…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Starting sensor…"
+          }
+        }
+      }
+    },
     "ゾズマ" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3116,6 +3022,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Tau Scorpii"
+          }
+        }
+      }
+    },
+    "ダッシュボードから外す" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove from Dashboard"
           }
         }
       }
@@ -3951,6 +3868,17 @@
         }
       }
     },
+    "モーションセンサーを利用できないため、タッチ操作で星空を表示しています。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The motion sensor is unavailable, so the star map is shown with touch control."
+          }
+        }
+      }
+    },
     "モード" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3980,6 +3908,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Sagitta"
+          }
+        }
+      }
+    },
+    "ライセンスと帰属表示" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "License and Attribution"
           }
         }
       }
@@ -4112,6 +4051,39 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "No matching locations"
+          }
+        }
+      }
+    },
+    "一般" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "General"
+          }
+        }
+      }
+    },
+    "一覧でこの夜を選択します" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selects this night in the list."
+          }
+        }
+      }
+    },
+    "一部の地点の天気を取得できませんでした" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't load the weather for some locations"
           }
         }
       }
@@ -4281,68 +4253,13 @@
         }
       }
     },
-    "この夜は星見向き" : {
+    "今夜に戻る" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Good night for stargazing"
-          }
-        }
-      }
-    },
-    "この夜はやや不向き" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Not ideal this night"
-          }
-        }
-      }
-    },
-    "この夜は星見に不向き" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Poor night for stargazing"
-          }
-        }
-      }
-    },
-    "この夜の観測データがありません" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No observing data for this night"
-          }
-        }
-      }
-    },
-    "この夜の惑星" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Planets This Night"
-          }
-        }
-      }
-    },
-    "この夜は見えません" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Not visible this night"
+            "value" : "Back to tonight"
           }
         }
       }
@@ -4354,17 +4271,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Planets Tonight"
-          }
-        }
-      }
-    },
-    "今夜は見えません" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Not visible tonight"
           }
         }
       }
@@ -4420,6 +4326,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Good night for stargazing"
+          }
+        }
+      }
+    },
+    "今夜は見えません" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not visible tonight"
           }
         }
       }
@@ -5046,6 +4963,17 @@
         }
       }
     },
+    "取得失敗" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Load failed"
+          }
+        }
+      }
+    },
     "右側の情報を更新中" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -5053,6 +4981,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Updating the information on the right"
+          }
+        }
+      }
+    },
+    "同期" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sync"
           }
         }
       }
@@ -5338,6 +5277,17 @@
         }
       }
     },
+    "場所タブを開きます" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opens the Location tab"
+          }
+        }
+      }
+    },
     "場所と日付を選択してください" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -5450,6 +5400,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "夜間の気温 最高 %@、最低 %@"
+          }
+        }
+      }
+    },
+    "夜間の雲量 %d〜%d%%" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Night cloud cover %d–%d%%"
           }
         }
       }
@@ -5718,72 +5679,6 @@
         }
       }
     },
-    "天気を取得できませんでした" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Couldn't load the weather"
-          }
-        }
-      }
-    },
-    "天気を取得できませんでした。通信状況を確認して、もう一度お試しください。" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Couldn't load the weather. Check your connection and try again."
-          }
-        }
-      }
-    },
-    "天気の更新 %@" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Weather updated %@"
-          }
-        }
-      }
-    },
-    "薄明" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Twilight"
-          }
-        }
-      }
-    },
-    "場所タブを開きます" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Opens the Location tab"
-          }
-        }
-      }
-    },
-    "一部の地点の天気を取得できませんでした" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Couldn't load the weather for some locations"
-          }
-        }
-      }
-    },
     "天気データの解析に失敗しました: %@" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -5813,6 +5708,39 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Weather data by Apple Weather. Opens the data source attribution page"
+          }
+        }
+      }
+    },
+    "天気の更新 %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Weather updated %@"
+          }
+        }
+      }
+    },
+    "天気を取得できませんでした" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't load the weather"
+          }
+        }
+      }
+    },
+    "天気を取得できませんでした。通信状況を確認して、もう一度お試しください。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't load the weather. Check your connection and try again."
           }
         }
       }
@@ -6224,149 +6152,6 @@
         }
       }
     },
-    "現在時刻に戻す" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Return to the current time"
-          }
-        }
-      }
-    },
-    "現在の場所をお気に入りから削除します" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Remove the current location from favorites"
-          }
-        }
-      }
-    },
-    "システム設定を開く" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Open System Settings"
-          }
-        }
-      }
-    },
-    "ダッシュボードから外す" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Remove from Dashboard"
-          }
-        }
-      }
-    },
-    "比較する地点を選択" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Choose Locations to Compare"
-          }
-        }
-      }
-    },
-    "%d件まで選択できます" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Up to %d locations can be selected"
-          }
-        }
-      }
-    },
-    "%d/%d 件を選択中" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%d of %d selected"
-          }
-        }
-      }
-    },
-    "取得失敗" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Load failed"
-          }
-        }
-      }
-    },
-    "一般" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "General"
-          }
-        }
-      }
-    },
-    "同期" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sync"
-          }
-        }
-      }
-    },
-    "macOS・iPhone でお気に入りを共有します。切り替えは %@ を次に起動したときに反映されます。" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Shares favorites between macOS and iPhone. The switch takes effect the next time %@ is launched."
-          }
-        }
-      }
-    },
-    "この変更はまだ反映されていません。%@ を再起動してください。" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "This change has not taken effect yet. Restart %@ to apply it."
-          }
-        }
-      }
-    },
-    "ライセンスと帰属表示" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "License and Attribution"
-          }
-        }
-      }
-    },
     "星空マップを表示" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -6488,6 +6273,17 @@
         }
       }
     },
+    "暗い夜（月明かりほぼなし）" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dark night (little moonlight)"
+          }
+        }
+      }
+    },
     "暗い時間" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -6594,6 +6390,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Moon: %@"
+          }
+        }
+      }
+    },
+    "月の満ち欠けと月明かりの少ない夜" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Moon phases and nights with little moonlight"
+          }
+        }
+      }
+    },
+    "月の満ち欠けを月ごとに表示するウィンドウを開きます" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opens a window showing the moon phases for each month"
           }
         }
       }
@@ -6708,6 +6526,39 @@
         }
       }
     },
+    "月明かりほぼなし" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Little moonlight"
+          }
+        }
+      }
+    },
+    "月明かりやや明るい" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Some moonlight"
+          }
+        }
+      }
+    },
+    "月明かり強い" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Strong moonlight"
+          }
+        }
+      }
+    },
     "月齢" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -6726,6 +6577,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Moon age %.1f days"
+          }
+        }
+      }
+    },
+    "月齢カレンダー" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Moon Phase Calendar"
+          }
+        }
+      }
+    },
+    "月齢カレンダーを表示" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show Moon Phase Calendar"
           }
         }
       }
@@ -6895,6 +6768,17 @@
         }
       }
     },
+    "次の天体を選択" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select Next Object"
+          }
+        }
+      }
+    },
     "次の月" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -6906,13 +6790,13 @@
         }
       }
     },
-    "次の天体を選択" : {
+    "比較する地点を選択" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Select Next Object"
+            "value" : "Choose Locations to Compare"
           }
         }
       }
@@ -7088,6 +6972,28 @@
         }
       }
     },
+    "現在の向きで補正しました" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Calibrated to the current direction."
+          }
+        }
+      }
+    },
+    "現在の場所をお気に入りから削除します" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove the current location from favorites"
+          }
+        }
+      }
+    },
     "現在の場所をお気に入りに保存します" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -7138,17 +7044,6 @@
         }
       }
     },
-    "現在地は光害データの収録範囲外です。" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The current location is outside the light pollution data coverage."
-          }
-        }
-      }
-    },
     "現在地の光害データが取得できませんでした。" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -7156,6 +7051,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Could not load light pollution data for the current location."
+          }
+        }
+      }
+    },
+    "現在地は光害データの収録範囲外です。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The current location is outside the light pollution data coverage."
           }
         }
       }
@@ -7189,6 +7095,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Could not get your current location. Please wait a moment and try again."
+          }
+        }
+      }
+    },
+    "現在時刻に戻す" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Return to the current time"
           }
         }
       }
@@ -7255,6 +7172,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Tonight"
+          }
+        }
+      }
+    },
+    "空模様タブで詳細を表示します" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opens details in the Tonight tab."
           }
         }
       }
@@ -7424,6 +7352,17 @@
         }
       }
     },
+    "薄明" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Twilight"
+          }
+        }
+      }
+    },
     "表示する恒星の量や星図レイヤーを調整します。変更は星空マップへすぐ反映されます。" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -7501,17 +7440,6 @@
         }
       }
     },
-    "見頃 %@" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Peak %@"
-          }
-        }
-      }
-    },
     "見えている天体: %@" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -7519,6 +7447,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Visible: %@"
+          }
+        }
+      }
+    },
+    "見頃 %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Peak %@"
           }
         }
       }
@@ -7732,6 +7671,28 @@
         }
       }
     },
+    "詳細を見る" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "View details"
+          }
+        }
+      }
+    },
+    "読み込み中" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Loading"
+          }
+        }
+      }
+    },
     "赤経 %.2f°  赤緯 %.2f°" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -7739,6 +7700,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "RA %.2f°  Dec %.2f°"
+          }
+        }
+      }
+    },
+    "輝面比 %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Illumination %@"
           }
         }
       }
@@ -7875,6 +7847,17 @@
         }
       }
     },
+    "降水" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Precipitation"
+          }
+        }
+      }
+    },
     "降水 %.1f mm" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -7882,6 +7865,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Rain %.1f mm"
+          }
+        }
+      }
+    },
+    "降水の見込みあり" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Precipitation expected"
           }
         }
       }
