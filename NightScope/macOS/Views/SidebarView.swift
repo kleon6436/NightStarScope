@@ -627,9 +627,11 @@ private struct SidebarFavoritesListView: View {
     /// 1 行ぶんの高さの目安。文字サイズに合わせて伸びる。
     @ScaledMetric(relativeTo: .callout) private var estimatedRowHeight: CGFloat = 44
 
-    /// これを超える件数のときだけ内側でスクロールさせる。通常の件数はすべて並べ、
-    /// 極端に多いときにカレンダーが遠くへ押し出されるのを防ぐ。
-    private static let maxRowsWithoutScrolling = 8
+    /// これを超える件数のときだけ内側でスクロールさせる。
+    /// 件数が増えるたびにサイドバー全体が伸び、カレンダーが下へ押し出されるのを防ぐ。
+    private static let maxRowsWithoutScrolling = 4
+    /// 内側でスクロールさせるときに見せる行数。次の行を半分のぞかせ、続きがあることを伝える。
+    private static let visibleRowsWhenScrolling: CGFloat = 4.5
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.xs) {
@@ -643,7 +645,7 @@ private struct SidebarFavoritesListView: View {
                     ScrollView {
                         favoritesContent
                     }
-                    .frame(maxHeight: estimatedRowHeight * CGFloat(Self.maxRowsWithoutScrolling))
+                    .frame(height: estimatedRowHeight * Self.visibleRowsWhenScrolling)
                 } else {
                     favoritesContent
                 }

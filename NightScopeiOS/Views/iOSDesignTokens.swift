@@ -101,6 +101,11 @@ enum IOSDesignTokens {
         static let defaultMapHeight: CGFloat = 220
         static let compactMapHeight: CGFloat = 160
         static let estimatedFavoriteRowHeight: CGFloat = 52
+        /// これを超える件数のお気に入りは、一覧の内側でスクロールさせる。
+        /// 件数が増えるたびに画面全体が伸びるのを防ぐ。
+        static let favoritesMaxRowsWithoutScrolling = 4
+        /// 内側でスクロールさせるときに見せる行数。次の行を半分のぞかせ、続きがあることを伝える。
+        static let favoritesVisibleRowsWhenScrolling: CGFloat = 4.5
     }
 
     /// コンパスキャリブレーション画面のコンパスローズ。

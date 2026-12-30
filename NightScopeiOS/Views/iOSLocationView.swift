@@ -563,7 +563,7 @@ private struct iOSFavoritesSection: View {
         let scores = viewModel.favoriteTonightScores
         let isRefreshing = viewModel.isRefreshingFavoriteScores
 
-        return VStack(spacing: 0) {
+        let rows = VStack(spacing: 0) {
             ForEach(viewModel.favorites) { favorite in
                 iOSFavoriteRow(
                     favorite: favorite,
@@ -577,6 +577,19 @@ private struct iOSFavoritesSection: View {
                 if favorite.id != viewModel.favorites.last?.id {
                     Divider()
                 }
+            }
+        }
+
+        return Group {
+            if viewModel.favorites.count > IOSDesignTokens.Location.favoritesMaxRowsWithoutScrolling {
+                ScrollView {
+                    rows
+                }
+                .frame(height: rowMinHeight * IOSDesignTokens.Location.favoritesVisibleRowsWhenScrolling)
+                // スクロール中の行がパネルの角からはみ出さないよう、同じ角丸で切り抜く。
+                .clipShape(RoundedRectangle(cornerRadius: Layout.innerCornerRadius, style: .continuous))
+            } else {
+                rows
             }
         }
         .iOSMaterialPanel(cornerRadius: Layout.innerCornerRadius)
