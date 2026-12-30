@@ -32,6 +32,8 @@ enum IOSDesignTokens {
         static let modeCapsuleVerticalPadding: CGFloat = 6
         /// ナビゲーションバーに置く地点名の最大幅。右側のボタンと重ならない範囲に収める。
         static let toolbarLocationMaxWidth: CGFloat = 220
+        /// 地点名に割り当てる画面幅の上限の割合。幅の狭い端末で右側のボタンと干渉しないようにする。
+        static let toolbarLocationMaxWidthFraction: CGFloat = 0.5
         /// 日付選択シートの日付セルの高さ。
         static let calendarCellHeight: CGFloat = IOSDesignTokens.minimumTapTarget
     }
@@ -82,19 +84,22 @@ enum IOSDesignTokens {
         static let calloutStrokeWidth: CGFloat = 1
         /// 候補が 1 夜だけの一覧では「いちばんの夜」に意味がないため、この夜数未満では出さない。
         static let calloutMinimumNightCount = 2
+        /// 行やカードを押している間の縮み具合と薄さ、戻るまでの時間。
+        static let pressedScale: CGFloat = 0.985
+        static let pressedOpacity: Double = 0.82
+        static let pressAnimationDuration: TimeInterval = 0.2
     }
 
     /// 場所タブの検索・地図レイアウト。
     enum Location {
-        static let searchResultsMaxHeight: CGFloat = 104
         static let estimatedSearchResultRowHeight: CGFloat = 52
-        static let searchResultsVisibleRowCapacity = searchResultsMaxHeight / estimatedSearchResultRowHeight
+        /// 検索し直している間、前回の候補を薄く残すときの濃さ。
+        static let staleResultsOpacity: Double = 0.75
         static let searchResultLineSpacing: CGFloat = 2
         static let searchResultIconWidth: CGFloat = 18
         static let favoriteRowLineSpacing: CGFloat = 2
         static let defaultMapHeight: CGFloat = 220
         static let compactMapHeight: CGFloat = 160
-        static let favoritesVisibleCount = 2
         static let estimatedFavoriteRowHeight: CGFloat = 52
     }
 
@@ -139,8 +144,14 @@ enum IOSDesignTokens {
         /// この文字サイズ以上では 4 列を 2 段組みに切り替える。
         static let stackedLayoutMinimumTypeSize: DynamicTypeSize = .xxxLarge
         /// 選択中の行だけに開く時間別雲量ストリップ。
-        static let hourlyStripHeight: CGFloat = 6
+        static let hourlyStripHeight: CGFloat = 10
         static let hourlyStripCornerRadius: CGFloat = 3
+        /// 1 時間ごとのマスの間隔。
+        static let hourlyStripCellSpacing: CGFloat = 1
+        /// 帯の凡例に添える色見本の一辺。
+        static let legendSwatchSize: CGFloat = 8
+        /// 「詳細を見る」のカプセルの上下に広げる当たり判定の量（見た目の高さは増やさない）。
+        static let detailButtonHitSlop: CGFloat = Spacing.xs
         /// 雲がある時間帯の帯の最小の濃さ。薄い雲でもトラックと見分けられるようにする。
         static let hourlyStripMinimumOpacity: Double = 0.25
     }

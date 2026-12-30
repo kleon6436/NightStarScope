@@ -21,7 +21,9 @@ struct iOSMapView: UIViewRepresentable {
         mapView.cameraZoomRange = MKMapView.CameraZoomRange(
             minCenterCoordinateDistance: MapKitViewSharedLogic.minCenterCoordinateDistance
         )
-        mapView.addOverlay(LightPollutionTileOverlay(urlTemplate: nil), level: .aboveRoads)
+        // 光害オーバーレイは表示するときにだけ載せる（`MapKitViewSharedLogic.applyMapUpdate`）。
+        // 切り替えた直後にタイルを描けるよう、元データの読み込みだけ先に始めておく。
+        LightPollutionTileService.shared.startGridWarmup()
         context.coordinator.observeBortleGridLoad(on: mapView)
         MapKitViewSharedLogic.setInitialRegionIfNeeded(on: mapView, pinCoordinate: pinCoordinate)
 

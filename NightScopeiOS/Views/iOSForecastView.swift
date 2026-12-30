@@ -65,16 +65,16 @@ struct iOSForecastViewModel {
     }
 
     /// 選んだ夜の詳細を空模様タブで開く。
-    func showDetail(for date: Date, using gridViewModel: UpcomingNightsGridViewModel, selectedTab: Binding<Int>) {
+    func showDetail(for date: Date, using gridViewModel: UpcomingNightsGridViewModel, selectedTab: Binding<AppTab>) {
         gridViewModel.setSelectedDate(date)
-        selectedTab.wrappedValue = 0
+        selectedTab.wrappedValue = .today
     }
 }
 
 /// 9日予報タブの一覧画面。
 struct iOSForecastView: View {
     let detailViewModel: DetailViewModel
-    @Binding var selectedTab: Int
+    @Binding var selectedTab: AppTab
     private let viewModel = iOSForecastViewModel()
     @State private var gridViewModel: UpcomingNightsGridViewModel
     /// 夜を選ぶたびに増やし、選択の触覚フィードバックを鳴らす。
@@ -84,7 +84,7 @@ struct iOSForecastView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// 詳細画面の ViewModel とタブ選択状態を受け取る。
-    init(detailViewModel: DetailViewModel, selectedTab: Binding<Int>) {
+    init(detailViewModel: DetailViewModel, selectedTab: Binding<AppTab>) {
         self.detailViewModel = detailViewModel
         self._selectedTab = selectedTab
         self._gridViewModel = State(wrappedValue: UpcomingNightsGridViewModel(detailViewModel: detailViewModel))
@@ -131,6 +131,8 @@ struct iOSForecastView: View {
             }
             .navigationTitle(L10n.tr("9日予報"))
             .navigationSubtitle(locationText)
+            // 大タイトルをバーの行に置き、タイトルの上に空のバーぶんの余白が残らないようにする。
+            .toolbarTitleDisplayMode(.inlineLarge)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     // 初回の読み込み中は一覧側に仮の行を出すため、ここでは一覧を表示したままの更新だけを示す。
@@ -287,7 +289,7 @@ struct iOSForecastView: View {
                 )
             )
         }
-        .buttonStyle(ForecastRowButtonStyle())
+        .buttonStyle(iOSPressableCardButtonStyle())
         // 行と同じ読み上げでは「狙い目」であることと理由が伝わらないため、前後に添える。
         .accessibilityLabel(
             [L10n.tr("この9日でいちばんの狙い目"), rowModel.accessibilityLabel, pick.reasonText]
@@ -312,13 +314,9 @@ struct iOSForecastView: View {
             isSelected: rowModel.isSelected,
             showsHourlyStrip: rowModel.isSelected,
             currentObservationDate: rowModel.currentObservationDate,
-            onShowDetail: rowModel.isSelected ? { showDetail(for: date) } : nil
+            onShowDetail: rowModel.isSelected ? { showDetail(for: date) } : nil,
+            onSelect: rowModel.isSelected ? nil : { select(date) }
         )
-        .contentShape(RoundedRectangle(cornerRadius: Layout.cardCornerRadius, style: .continuous))
-        .onTapGesture {
-            guard !rowModel.isSelected else { return }
-            select(date)
-        }
         .id(row.id)
         // 行全体を 1 つの要素として読み上げる。既定の操作は「未選択なら選ぶ、選択中なら詳細へ」の 2 段階にする。
         .accessibilityElement(children: .ignore)
@@ -363,34 +361,25 @@ private extension iOSForecastView {
     }
 }
 
-private struct ForecastRowButtonStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed ? 0.985 : 1)
-            .opacity(configuration.isPressed ? 0.82 : 1)
-            .animation(reduceMotion ? .none : .spring(duration: 0.2), value: configuration.isPressed)
-    }
-}
-
+#if DEBUG
 #Preview("Forecast - Loading") {
     iOSForecastView(
         detailViewModel: IOSPreviewFactory.detailViewModel(for: .loading),
-        selectedTab: .constant(1)
+        selectedTab: .constant(.forecast)
     )
 }
 
 #Preview("Forecast - Empty") {
     iOSForecastView(
         detailViewModel: IOSPreviewFactory.detailViewModel(for: .empty),
-        selectedTab: .constant(1)
+        selectedTab: .constant(.forecast)
     )
 }
 
 #Preview("Forecast - Content") {
     iOSForecastView(
         detailViewModel: IOSPreviewFactory.detailViewModel(for: .content),
-        selectedTab: .constant(1)
+        selectedTab: .constant(.forecast)
     )
 }
+#endif

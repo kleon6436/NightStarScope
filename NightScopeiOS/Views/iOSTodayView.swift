@@ -37,6 +37,8 @@ struct iOSTodayView: View {
     /// ヒーローとタイムラインの下端（スクロール内容の座標系）。空の背景をここまで暗く保つために測る。
     @State private var skyContentBottom: CGFloat = 0
     @State private var topSafeAreaInset: CGFloat = 0
+    /// 画面の幅。ナビゲーションバーの地点名に使える幅を端末に合わせて決めるために測る。
+    @State private var containerWidth: CGFloat = 0
     /// 観測モードを選び直すたびに増やし、選択の触覚フィードバックを鳴らす。
     @State private var observationModeFeedbackTrigger = 0
     /// 「今夜に戻る」を押すたびに増やし、触覚フィードバックを鳴らす。
@@ -122,6 +124,11 @@ struct iOSTodayView: View {
             } action: { inset in
                 topSafeAreaInset = inset
             }
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.width
+            } action: { width in
+                containerWidth = width
+            }
             .refreshable {
                 await viewModel.refreshAll(using: detailViewModel)
             }
@@ -165,11 +172,27 @@ struct iOSTodayView: View {
     }
 
     private var emptyStateView: some View {
-        ContentUnavailableView(
-            LocalizedStringKey(isSelectedNightTonight ? "今夜の観測データがありません" : "この夜の観測データがありません"),
-            systemImage: "moon.zzz",
-            description: Text("場所や日付を変更して再度お試しください")
-        )
+        ContentUnavailableView {
+            Label(
+                LocalizedStringKey(isSelectedNightTonight ? "今夜の観測データがありません" : "この夜の観測データがありません"),
+                systemImage: AppIcons.Astronomy.moonZzz
+            )
+        } description: {
+            Text("場所や日付を変更して再度お試しください")
+        } actions: {
+            // 文言だけで終わらせず、次の一手をその場で選べるようにする。
+            if !isSelectedNightTonight {
+                Button(L10n.tr("今夜に戻る")) {
+                    returnToTonightFeedbackTrigger += 1
+                    detailViewModel.selectedDate = detailViewModel.currentObservationDate()
+                }
+                .buttonStyle(.borderedProminent)
+            }
+            if let onShowLocation {
+                Button(L10n.tr("場所を変更"), action: onShowLocation)
+                    .buttonStyle(.bordered)
+            }
+        }
         // 空のグラデーションは外観モードによらず暗いため、文字もダーク用の色で解決させる。
         .environment(\.colorScheme, .dark)
     }
@@ -325,9 +348,18 @@ struct iOSTodayView: View {
         }
         .font(.footnote)
         // ツールバーは項目を最小幅まで詰めるため、地点名が省略されないよう内容の幅を保つ（長い名前は上限で切る）。
-        .frame(maxWidth: IOSDesignTokens.Today.toolbarLocationMaxWidth, alignment: .leading)
+        .frame(maxWidth: toolbarLocationMaxWidth, alignment: .leading)
         .fixedSize(horizontal: true, vertical: false)
         .accessibilityElement(children: .combine)
+    }
+
+    /// 地点名に使える最大幅。幅の狭い端末では右側の 2 つのボタンに届かないよう、画面幅に対する割合で抑える。
+    private var toolbarLocationMaxWidth: CGFloat {
+        guard containerWidth > 0 else { return IOSDesignTokens.Today.toolbarLocationMaxWidth }
+        return min(
+            IOSDesignTokens.Today.toolbarLocationMaxWidth,
+            containerWidth * IOSDesignTokens.Today.toolbarLocationMaxWidthFraction
+        )
     }
 
     /// 今夜以外の夜を表示しているときだけ出す、今夜へ戻る操作。
@@ -590,6 +622,7 @@ private struct iOSSettingsSheetView: View {
     }
 }
 
+#if DEBUG
 #Preview("Today - Loading") {
     iOSTodayView(detailViewModel: IOSPreviewFactory.detailViewModel(for: .loading))
 }
@@ -601,3 +634,4 @@ private struct iOSSettingsSheetView: View {
 #Preview("Today - Content") {
     iOSTodayView(detailViewModel: IOSPreviewFactory.detailViewModel(for: .content))
 }
+#endif

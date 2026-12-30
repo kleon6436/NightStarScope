@@ -1,3 +1,4 @@
+#if DEBUG
 import SwiftUI
 import CoreLocation
 import MapKit
@@ -232,3 +233,4 @@ enum IOSPreviewFactory {
         return DayWeatherSummary(date: date, nighttimeHours: nighttimeHours)
     }
 }
+#endif

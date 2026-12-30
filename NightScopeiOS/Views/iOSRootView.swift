@@ -1,11 +1,21 @@
 import SwiftUI
 import UIKit
 
+/// iOS 版のタブ。値は選択中タブの復元（`@SceneStorage`）に使うため、既存のケース名は変えない。
+enum AppTab: String, Hashable, CaseIterable {
+    case today
+    case forecast
+    case location
+    case starMap
+    case lunarCalendar
+}
+
 /// iOS 版の主要画面を TabView でまとめるルート View。
 struct iOSRootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var rootStore: AppRootStore
-    @State private var selectedTab = 0
+    /// 選択中のタブ。アプリを開き直しても同じタブから再開できるよう、シーンごとに保存する。
+    @SceneStorage("iOSRootView.selectedTab") private var selectedTab: AppTab = .today
     @State private var hasHandledCurrentActiveState = false
 
     /// AppRootStore を外部から差し替えられるようにする。
@@ -19,43 +29,33 @@ struct iOSRootView: View {
     var body: some View {
         // 主要な画面遷移はタブに集約し、各画面の責務を分ける。
         TabView(selection: $selectedTab) {
-            iOSTodayView(
-                detailViewModel: rootStore.detailViewModel,
-                observationModePreference: rootStore.observationModePreference,
-                favoriteSyncReconciler: rootStore.favoriteSyncReconciler,
-                onShowLocation: { selectedTab = 2 }
-            )
-                .tabItem {
-                    Label("空模様", systemImage: "moon.stars")
-                }
-                .tag(0)
+            Tab("空模様", systemImage: "moon.stars", value: AppTab.today) {
+                iOSTodayView(
+                    detailViewModel: rootStore.detailViewModel,
+                    observationModePreference: rootStore.observationModePreference,
+                    favoriteSyncReconciler: rootStore.favoriteSyncReconciler,
+                    onShowLocation: { selectedTab = .location }
+                )
+            }
 
-            iOSForecastView(detailViewModel: rootStore.detailViewModel, selectedTab: $selectedTab)
-                .tabItem {
-                    Label("予報", systemImage: "calendar")
-                }
-                .tag(1)
+            Tab("予報", systemImage: "calendar", value: AppTab.forecast) {
+                iOSForecastView(detailViewModel: rootStore.detailViewModel, selectedTab: $selectedTab)
+            }
 
-            iOSLocationView(
-                sidebarViewModel: rootStore.sidebarViewModel,
-                favoriteSyncReconciler: rootStore.favoriteSyncReconciler
-            )
-                .tabItem {
-                    Label("場所", systemImage: "mappin.circle")
-                }
-                .tag(2)
+            Tab("場所", systemImage: "mappin.circle", value: AppTab.location) {
+                iOSLocationView(
+                    sidebarViewModel: rootStore.sidebarViewModel,
+                    favoriteSyncReconciler: rootStore.favoriteSyncReconciler
+                )
+            }
 
-            iOSStarMapView(viewModel: rootStore.starMapViewModel)
-                .tabItem {
-                    Label("星空", systemImage: "sparkles")
-                }
-                .tag(3)
+            Tab("星空", systemImage: "sparkles", value: AppTab.starMap) {
+                iOSStarMapView(viewModel: rootStore.starMapViewModel)
+            }
 
-            iOSLunarCalendarView(viewModel: rootStore.lunarCalendarViewModel, selectedTab: $selectedTab)
-                .tabItem {
-                    Label("月齢", systemImage: AppIcons.Astronomy.moonPhaseWaxingCrescent)
-                }
-                .tag(4)
+            Tab("月齢", systemImage: AppIcons.Astronomy.moonPhaseWaxingCrescent, value: AppTab.lunarCalendar) {
+                iOSLunarCalendarView(viewModel: rootStore.lunarCalendarViewModel, selectedTab: $selectedTab)
+            }
         }
         // 下方向へのスクロール中はタブバーを縮め、内容を広く見せる。
         .tabBarMinimizeBehavior(.onScrollDown)

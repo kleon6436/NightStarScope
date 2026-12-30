@@ -74,6 +74,7 @@ private struct iOSMaterialPanelModifier: ViewModifier {
     let cornerRadius: CGFloat
     let style: RoundedCornerStyle
     let showsBorder: Bool
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
     @ViewBuilder
     func body(content: Content) -> some View {
@@ -91,11 +92,21 @@ private struct iOSMaterialPanelModifier: ViewModifier {
                 .cardSurface(cornerRadius: cornerRadius)
                 .overlay {
                     if showsBorder {
-                        shape.strokeBorder(.quaternary, lineWidth: 1)
+                        shape.strokeBorder(opaqueBorderStyle, lineWidth: 1)
                     }
                 }
         }
     }
+
+    /// 不透明サーフェスの枠。「コントラストを上げる」が有効なら、面の境目が分かるよう濃くする
+    /// （`inlineBannerSurface` と同じ扱い）。
+    private var opaqueBorderStyle: AnyShapeStyle {
+        colorSchemeContrast == .increased
+            ? AnyShapeStyle(Color.primary.opacity(Self.increasedContrastBorderOpacity))
+            : AnyShapeStyle(.quaternary)
+    }
+
+    private static let increasedContrastBorderOpacity: Double = 0.6
 }
 
 extension View {
