@@ -10,9 +10,9 @@ struct NightScopeCommands: Commands {
     @FocusedValue(\.focusSearchAction) private var focusSearchAction: (() -> Void)?
     @FocusedValue(\.currentLocationAction) private var currentLocationAction: (() -> Void)?
     @FocusedValue(\.currentObservationDateProvider) private var currentObservationDateProvider: (() -> Date)?
-    @FocusedValue(\.showStarMapAction) private var showStarMapAction: (() -> Void)?
     @Bindable var observationModePreference: ObservationModePreference
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
 
     private var observationCalendar: Calendar {
         ObservationTimeZone.gregorianCalendar(timeZone: observationTimeZone ?? .current)
@@ -27,11 +27,11 @@ struct NightScopeCommands: Commands {
 
         CommandGroup(after: .sidebar) {
             // ツールバーの項目は幅が足りないと畳まれるため、同じ操作をメニューからも行えるようにする。
+            // ダッシュボードや月齢カレンダーが前面でも開けるよう、フォーカス中のウィンドウに頼らず直接開く。
             Button(L10n.tr("星空マップを表示")) {
-                showStarMapAction?()
+                openWindow(id: StarMapWindowView.windowID)
             }
             .keyboardShortcut("s", modifiers: [.command, .shift])
-            .disabled(showStarMapAction == nil)
 
             Picker(L10n.tr("観測モード"), selection: $observationModePreference.mode) {
                 ForEach(ObservationMode.allCases) { mode in
@@ -111,6 +111,12 @@ struct NightScopeCommands: Commands {
         }
 
         CommandGroup(after: .windowList) {
+            // メインウィンドウを閉じたあと、Dock をクリックしなくても開き直せるようにする。
+            Button(L10n.tr("メインウィンドウ")) {
+                MainWindowActivator.bringToFront(openWindow: openWindow)
+            }
+            .keyboardShortcut("0", modifiers: .command)
+
             Button(L10n.tr("複数地点ダッシュボード")) {
                 openWindow(id: DashboardWindowView.windowID)
             }
@@ -120,6 +126,14 @@ struct NightScopeCommands: Commands {
                 openWindow(id: LunarCalendarWindowView.windowID)
             }
             .keyboardShortcut("m", modifiers: [.command, .shift])
+        }
+
+        // Help Book を持たないため、既定の「ヘルプ」項目（選ぶと「ヘルプは利用できません」と出る）を置き換える。
+        CommandGroup(replacing: .help) {
+            Button(L10n.tr("データソースとクレジット")) {
+                UserDefaults.standard.set(SettingsTab.about.rawValue, forKey: AppSettingsKeys.settingsSelectedTab)
+                openSettings()
+            }
         }
     }
 }
@@ -135,6 +149,8 @@ struct NightScopeApp: App {
     private let dashboardSceneDependencies: DashboardSceneDependencies
 
     init() {
+        // メインウィンドウは 1 枚で使う前提のため、タブバーの「+」から 2 枚目を作れないようにする。
+        NSWindow.allowsAutomaticWindowTabbing = false
         let observationModePreference = ObservationModePreference()
         let appController = AppController()
         let comparisonController = ComparisonController(

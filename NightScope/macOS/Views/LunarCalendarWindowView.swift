@@ -14,7 +14,7 @@ struct LunarCalendarWindowView: View {
                 LunarCalendarView(viewModel: viewModel)
                     .padding(Spacing.md)
             }
-            .frame(minWidth: 380)
+            .frame(minWidth: LayoutMacOS.lunarCalendarGridMinWidth)
 
             Group {
                 if let day = viewModel.selectedDay {
@@ -26,7 +26,7 @@ struct LunarCalendarWindowView: View {
                     )
                 }
             }
-            .frame(width: 240)
+            .frame(width: LayoutMacOS.lunarCalendarDetailWidth)
             .padding([.top, .trailing], Spacing.md)
         }
         .frame(minWidth: LayoutMacOS.lunarCalendarMinWidth, minHeight: LayoutMacOS.lunarCalendarMinHeight)

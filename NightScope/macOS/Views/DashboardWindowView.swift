@@ -12,6 +12,7 @@ struct DashboardWindowView: View {
     @ScaledMetric(relativeTo: .body) private var adaptiveGridMinimumWidth: CGFloat = 360
     @Environment(\.openWindow) private var openWindow
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
 
     static let windowID = "dashboard"
 
@@ -60,11 +61,25 @@ struct DashboardWindowView: View {
         .toolbar {
             toolbarContent
         }
-        // メニューの「データを更新」（⌘R）をこのウィンドウでも使えるようにする。
-        .focusedSceneValue(\.refreshAction, refreshInBackground)
+        // メニューの「データを更新」（⌘R）と「場所を検索」（⌘F）をこのウィンドウでも使えるようにする。
+        .focusedSceneValue(\.refreshAction, availableRefreshAction)
+        .focusedSceneValue(\.focusSearchAction, { viewModel.requestSearchFocus() })
         .onAppear {
             Task {
                 await viewModel.refresh()
+            }
+        }
+        // 開いたままにすると列の日付と「今夜の観測ウィンドウ」が前日のまま残るため、
+        // 前面に戻ったときと一定間隔ごとに、古くなっていれば取り直す。
+        .onChange(of: scenePhase) { _, newPhase in
+            guard newPhase == .active else { return }
+            Task { await viewModel.refreshIfStale() }
+        }
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: Self.staleCheckInterval)
+                guard !Task.isCancelled else { return }
+                await viewModel.refreshIfStale()
             }
         }
         .onChange(of: viewModel.lastError) { _, newValue in
@@ -91,8 +106,17 @@ struct DashboardWindowView: View {
         }
     }
 
+    /// 開いたままのウィンドウで、データが古くなっていないかを確かめる間隔。
+    private static let staleCheckInterval: Duration = .seconds(5 * 60)
+
     private var bannerAnimation: Animation? {
         reduceMotion ? nil : .standard
+    }
+
+    /// メニューへ公開する更新操作。ツールバーのボタンと同じく、更新中は無効にする。
+    private var availableRefreshAction: (() -> Void)? {
+        guard !viewModel.isRefreshing else { return nil }
+        return { refreshInBackground() }
     }
 
     private func refreshInBackground() {
@@ -130,6 +154,11 @@ struct DashboardWindowView: View {
             .disabled(viewModel.availableFavorites.isEmpty)
         }
         ToolbarSpacer(.fixed, placement: .primaryAction)
+        // 点数は選択中の観測モードで補正しているため、どのモードかをここでも示し、切り替えられるようにする。
+        ToolbarItem(placement: .primaryAction) {
+            ObservationModeMenu(observationModePreference: dependencies.observationModePreference)
+        }
+        ToolbarSpacer(.fixed, placement: .primaryAction)
         ToolbarItem(placement: .primaryAction) {
             Button(action: refreshInBackground) {
                 // 更新中もボタンの幅を変えないよう、アイコンの上に進行表示を重ねる。
@@ -143,22 +172,27 @@ struct DashboardWindowView: View {
                     }
             }
             .disabled(viewModel.isRefreshing)
-            .help(L10n.tr("データを更新"))
+            .help("\(L10n.tr("データを更新")) (⌘R)")
         }
     }
 
     @ViewBuilder
     private var stateContent: some View {
         if viewModel.availableFavorites.isEmpty {
-            ContentUnavailableView(
-                L10n.tr("お気に入り地点がありません"),
-                systemImage: "star",
-                description: Text(L10n.tr("メインウィンドウのサイドバーから追加してください"))
-            )
+            ContentUnavailableView {
+                Label(L10n.tr("お気に入り地点がありません"), systemImage: "star")
+            } description: {
+                Text(L10n.tr("ダッシュボードの検索欄から地点を登録するか、メインウィンドウのサイドバーで追加してください"))
+            } actions: {
+                Button(L10n.tr("地点を検索")) {
+                    viewModel.requestSearchFocus()
+                }
+                .buttonStyle(.borderedProminent)
+            }
             .frame(maxWidth: .infinity)
         } else if viewModel.selectedIDs.isEmpty {
             ContentUnavailableView {
-                Text(L10n.tr("地点が選択されていません"))
+                Label(L10n.tr("地点が選択されていません"), systemImage: "checklist")
             } description: {
                 Text(L10n.tr("地点を選択して比較します"))
             } actions: {
@@ -185,11 +219,16 @@ struct DashboardWindowView: View {
                     .allowsHitTesting(!isSkeleton)
                 }
             }
+            // 並び順を切り替えたとき、カードが瞬時に入れ替わらず移動して見えるようにする。
+            .animation(bannerAnimation, value: viewModel.sortKey)
         }
     }
 
     private var footer: some View {
-        HStack {
+        HStack(spacing: Spacing.sm) {
+            if showsLegend {
+                legend
+            }
             if let notice = viewModel.partialWeatherFailureNotice {
                 Label(notice, systemImage: "exclamationmark.triangle")
                     .font(.caption)
@@ -198,6 +237,39 @@ struct DashboardWindowView: View {
             Spacer()
             WeatherAttributionBadge()
         }
+    }
+
+    private static let legendSwatchSize: CGFloat = 12
+    private static let legendSwatchCornerRadius: CGFloat = 3
+
+    private var showsLegend: Bool {
+        !viewModel.availableFavorites.isEmpty && !viewModel.selectedIDs.isEmpty
+    }
+
+    /// セルの印の意味。星印は「カード内の最高点」ではなく「その夜に比較中の地点で最も良い」ことを表すため、言葉で添える。
+    private var legend: some View {
+        HStack(spacing: Spacing.sm) {
+            Label {
+                Text(L10n.tr("その夜の最良地点"))
+            } icon: {
+                Image(systemName: "star.fill")
+                    .foregroundStyle(Color.accentColor)
+            }
+            if viewModel.hasWeatherlessEstimates {
+                // セルと同じ破線の枠を見本にする。
+                Label {
+                    Text(L10n.tr("天気なしの見込み値"))
+                } icon: {
+                    RoundedRectangle(cornerRadius: Self.legendSwatchCornerRadius, style: .continuous)
+                        .strokeBorder(.secondary, style: StrokeStyle(lineWidth: 1, dash: [2, 2]))
+                        .frame(width: Self.legendSwatchSize, height: Self.legendSwatchSize)
+                }
+            }
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+        .accessibilityElement(children: .combine)
     }
 
     /// 表示中のエラー文。閉じたものは出さない。

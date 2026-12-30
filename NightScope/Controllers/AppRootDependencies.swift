@@ -119,6 +119,8 @@ final class AppRootStore {
 protocol LocationProviding: AnyObject, Observable {
     var selectedLocation: CLLocationCoordinate2D { get set }
     var selectedTimeZone: TimeZone { get }
+    /// 選択中のタイムゾーンが暫定値（推定で、逆ジオコーディングでは未確定）かどうか。
+    var isSelectedTimeZoneProvisional: Bool { get }
     var locationName: String { get set }
     var locationUpdateID: UUID { get }
     var searchState: LocationSearchState { get set }
@@ -138,4 +140,9 @@ protocol LocationProviding: AnyObject, Observable {
     func selectCoordinate(_ coordinate: CLLocationCoordinate2D)
     /// 保存済みの名前・タイムゾーンを持つ地点（お気に入り等）を選択する。nil の項目は通常どおり解決する。
     func selectCoordinate(_ coordinate: CLLocationCoordinate2D, name: String?, timeZoneIdentifier: String?)
+}
+
+extension LocationProviding {
+    /// タイムゾーンの確度を区別しない実装（テスト用の代役など）は、常に確定済みとして扱う。
+    var isSelectedTimeZoneProvisional: Bool { false }
 }

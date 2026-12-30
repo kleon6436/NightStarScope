@@ -24,13 +24,8 @@ struct DashboardLocationPickerSheet: View {
 
     private var header: some View {
         HStack(alignment: .firstTextBaseline, spacing: Spacing.sm) {
-            VStack(alignment: .leading, spacing: Spacing.xxs) {
-                Text(L10n.tr("比較する地点を選択"))
-                    .font(.title2.bold())
-                Text(L10n.format("%d件まで選択できます", DashboardViewModel.maxSelection))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+            Text(L10n.tr("比較する地点を選択"))
+                .font(.title2.bold())
 
             Spacer()
 
@@ -55,15 +50,8 @@ struct DashboardLocationPickerSheet: View {
             }
             .keyboardShortcut(.defaultAction)
         }
-        // Return に加えて Esc でも閉じられるよう、見えない取り消しボタンを重ねる。
-        .background {
-            Button(L10n.tr("閉じる")) {
-                close()
-            }
-            .keyboardShortcut(.cancelAction)
-            .opacity(0)
-            .accessibilityHidden(true)
-        }
+        // Return に加えて Esc でも閉じられるようにする。
+        .onExitCommand(perform: close)
     }
 
     @ViewBuilder
@@ -72,33 +60,26 @@ struct DashboardLocationPickerSheet: View {
             ContentUnavailableView(
                 L10n.tr("お気に入り地点がありません"),
                 systemImage: "star",
-                description: Text(L10n.tr("メインウィンドウのサイドバーから追加してください"))
+                description: Text(L10n.tr("ダッシュボードの検索欄から地点を登録するか、メインウィンドウのサイドバーで追加してください"))
             )
         } else {
-            VStack(alignment: .leading, spacing: Spacing.xs) {
-                List {
-                    ForEach(viewModel.availableFavorites) { favorite in
-                        Toggle(isOn: selectionBinding(for: favorite.id)) {
-                            DashboardLocationPickerRow(
-                                favorite: favorite,
-                                accessibilityHint: !viewModel.selectedIDs.contains(favorite.id) && !viewModel.canSelectMore
-                                    ? L10n.tr("選択上限に達しました")
-                                    : nil
-                            )
-                        }
-                        .toggleStyle(.checkbox)
-                        .disabled(!viewModel.selectedIDs.contains(favorite.id) && !viewModel.canSelectMore)
+            // 上限の案内はヘッダー右の「n/6 件を選択中」にまとめる。上限に達した行は選べなくなり、読み上げでも伝える。
+            List {
+                ForEach(viewModel.availableFavorites) { favorite in
+                    Toggle(isOn: selectionBinding(for: favorite.id)) {
+                        DashboardLocationPickerRow(
+                            favorite: favorite,
+                            accessibilityHint: !viewModel.selectedIDs.contains(favorite.id) && !viewModel.canSelectMore
+                                ? L10n.tr("選択上限に達しました")
+                                : nil
+                        )
                     }
-                }
-                .listStyle(.inset)
-                .frame(minHeight: Self.listMinimumHeight)
-
-                if viewModel.selectedIDs.count == DashboardViewModel.maxSelection {
-                    Text(L10n.tr("これ以上選択できません"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    .toggleStyle(.checkbox)
+                    .disabled(!viewModel.selectedIDs.contains(favorite.id) && !viewModel.canSelectMore)
                 }
             }
+            .listStyle(.inset)
+            .frame(minHeight: Self.listMinimumHeight)
         }
     }
 

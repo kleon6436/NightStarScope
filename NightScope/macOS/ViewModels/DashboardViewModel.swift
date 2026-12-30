@@ -59,6 +59,8 @@ final class DashboardViewModel {
     var sortKey: SortKey = .score
     let searchController: DashboardSearchController
     var searchText: String = ""
+    /// 検索欄へフォーカスを移す要求。値が変わるたびに検索欄がフォーカスを取る。
+    private(set) var searchFocusTrigger = 0
     private(set) var selectionOrder: [UUID] = []
     private(set) var lastSwap: SwappedSelection?
     /// 観測モードの補正を掛ける前の計算結果。
@@ -70,12 +72,22 @@ final class DashboardViewModel {
         // キャッシュを返す場合も baseMatrix を読み、Observation に変更を追跡させる。
         let base = baseMatrix
         let mode = observationModeProvider()
+        return adjustedCache(base: base, mode: mode).matrix
+    }
+
+    /// 補正済みの行列と、そこから求めた派生値。モードか元の行列が変わったときだけ作り直す。
+    private func adjustedCache(base: ComparisonMatrix, mode: ObservationMode) -> AdjustedMatrixCache {
         if let cache = adjustedMatrixCache, cache.mode == mode {
-            return cache.matrix
+            return cache
         }
         let adjusted = base.adjusted(for: mode)
-        adjustedMatrixCache = (mode, adjusted)
-        return adjusted
+        let cache = AdjustedMatrixCache(
+            mode: mode,
+            matrix: adjusted,
+            bestLocationIDByDate: Self.bestLocationIDs(in: adjusted)
+        )
+        adjustedMatrixCache = cache
+        return cache
     }
     private(set) var isRefreshing = false
     private(set) var lastError: String?
@@ -85,6 +97,10 @@ final class DashboardViewModel {
 
     static let maxSelection = 6
     static let dayCount = 7
+    /// 入れ替えを「元に戻す」で取り消せる時間。キーボードや VoiceOver でも間に合う長さにする。
+    static let swapUndoDuration: Duration = .seconds(10)
+    /// 開いたままのダッシュボードを自動で取り直す間隔。メインウィンドウの自動更新と揃える。
+    static let automaticRefreshInterval: TimeInterval = AppController.automaticRefreshInterval
 
     @ObservationIgnored private let comparisonController: any ComparisonControlling
     @ObservationIgnored private let favoriteStore: any FavoriteLocationStoring
@@ -101,7 +117,15 @@ final class DashboardViewModel {
     @ObservationIgnored private var didApplyInitialSelection = false
     @ObservationIgnored private let observationModeProvider: () -> ObservationMode
     /// セル描画のたびに全セルを補正し直さないよう、モードごとの補正結果を保持する。
-    @ObservationIgnored private var adjustedMatrixCache: (mode: ObservationMode, matrix: ComparisonMatrix)?
+    private struct AdjustedMatrixCache {
+        let mode: ObservationMode
+        let matrix: ComparisonMatrix
+        /// 列の日付ごとの最良地点。セルごとに全地点を走査し直さないよう、行列と一緒に求めておく。
+        let bestLocationIDByDate: [Date: UUID]
+    }
+    @ObservationIgnored private var adjustedMatrixCache: AdjustedMatrixCache?
+    /// 最後に計算を始めた時刻。開いたままのダッシュボードが古い日付を出し続けないよう、自動更新の判定に使う。
+    @ObservationIgnored private var lastRefreshRequestDate: Date?
 
     /// お気に入りストアと比較コントローラを接続し、初期状態を読み込む。
     init(
@@ -184,6 +208,26 @@ final class DashboardViewModel {
         await task.value
     }
 
+    /// 前回の計算から時間が経った、または日付が変わったときに取り直す必要があるかを返す。
+    func needsAutomaticRefresh(now: Date = Date()) -> Bool {
+        guard !selectedIDs.isEmpty, !isRefreshing else { return false }
+        guard let lastRefreshRequestDate else { return true }
+        if now.timeIntervalSince(lastRefreshRequestDate) >= Self.automaticRefreshInterval { return true }
+        // 夜をまたぐと列の日付と「今夜の観測ウィンドウ」が前日のまま残るため、暦日が変わったら間隔を待たない。
+        return !Calendar.current.isDate(now, inSameDayAs: lastRefreshRequestDate)
+    }
+
+    /// 開いたままのウィンドウ向けの自動更新。必要なときだけ計算し直す。
+    func refreshIfStale(now: Date = Date()) async {
+        guard needsAutomaticRefresh(now: now) else { return }
+        await refresh(referenceDate: now)
+    }
+
+    /// 検索欄へフォーカスを移す。
+    func requestSearchFocus() {
+        searchFocusTrigger += 1
+    }
+
     /// 選択済み地点をトグルする。
     /// 選択済み地点をトグルする。
     func toggleSelection(_ id: UUID) {
@@ -216,7 +260,7 @@ final class DashboardViewModel {
 
     func registerAndSelect(_ mapItem: MKMapItem) -> RegistrationOutcome {
         let details = MapItemLocationDetailsExtractor.details(from: mapItem)
-        let name = mapItem.name ?? L10n.tr("現在地")
+        let name = Self.displayName(for: mapItem)
         return registerAndSelect(
             coordinate: coordinate(for: mapItem),
             name: name,
@@ -246,6 +290,24 @@ final class DashboardViewModel {
         let swap = selectFavorite(id: favorite.id, name: favorite.name, allowSwap: true)
         favoriteStore.save(availableFavorites + [favorite])
         return .registered(newID: favorite.id, swap: swap)
+    }
+
+    /// 検索結果の表示名。名前が無ければ住所、それも無ければ座標を使う。
+    /// 「現在地」のような実態と違う名前でお気に入りへ保存しないようにする。
+    static func displayName(for mapItem: MKMapItem) -> String {
+        if let name = mapItem.name?.nilIfEmpty {
+            return name
+        }
+        if let address = mapItem.address {
+            if let shortAddress = address.shortAddress?.nilIfEmpty {
+                return shortAddress
+            }
+            if let fullAddress = address.fullAddress.nilIfEmpty {
+                return fullAddress
+            }
+        }
+        let coordinate = mapItem.location.coordinate
+        return DisplayFormat.coordinate(latitude: coordinate.latitude, longitude: coordinate.longitude)
     }
 
     func removeFavorite(_ id: UUID) {
@@ -306,32 +368,46 @@ final class DashboardViewModel {
     }
 
     func bestLocationID(for date: Date) -> UUID? {
-        guard let matrixDate = matchingMatrixDate(for: date) else { return nil }
+        // キャッシュを返す場合も baseMatrix を読み、Observation に変更を追跡させる。
+        let cache = adjustedCache(base: baseMatrix, mode: observationModeProvider())
+        guard let matrixDate = Self.matchingDate(for: date, in: cache.matrix) else { return nil }
+        return cache.bestLocationIDByDate[matrixDate]
+    }
 
-        let scoredCells = matrix.locations.compactMap { location -> (location: FavoriteLocation, index: StarGazingIndex)? in
-            guard let index = cell(for: location.id, date: matrixDate)?.index else { return nil }
-            return (location: location, index: index)
-        }
-        // 天気を取得できなかった地点の指数は天気抜きの見込み値で、悪天候の地点より高く出やすい。
-        // 天気のある地点が 1 つでもあれば、見込み値の地点を最良の候補にしない。
-        let hasAnyWeather = scoredCells.contains { $0.index.hasWeatherData }
-        let scoredLocations = scoredCells
-            .filter { !hasAnyWeather || $0.index.hasWeatherData }
-            .map { (location: $0.location, score: $0.index.score) }
-
-        guard let highestScore = scoredLocations.map(\.score).max() else { return nil }
-
-        return scoredLocations
-            .filter { $0.score == highestScore }
-            .sorted {
-                $0.location.name.localizedCompare($1.location.name) == .orderedAscending
+    /// 列の日付ごとに、指数が最も高い地点を求める。同点なら地点名の順で先のものを選ぶ。
+    private static func bestLocationIDs(in matrix: ComparisonMatrix) -> [Date: UUID] {
+        var result: [Date: UUID] = [:]
+        for date in matrix.dates {
+            let scoredCells = matrix.locations.compactMap { location -> (location: FavoriteLocation, index: StarGazingIndex)? in
+                let cellID = ComparisonCell.makeID(locationID: location.id, date: date)
+                guard let index = matrix.cellsByID[cellID]?.index else { return nil }
+                return (location: location, index: index)
             }
-            .first?
-            .location.id
+            // 天気を取得できなかった地点の指数は天気抜きの見込み値で、悪天候の地点より高く出やすい。
+            // 天気のある地点が 1 つでもあれば、見込み値の地点を最良の候補にしない。
+            let hasAnyWeather = scoredCells.contains { $0.index.hasWeatherData }
+            let candidates = scoredCells.filter { !hasAnyWeather || $0.index.hasWeatherData }
+            guard let highestScore = candidates.map(\.index.score).max() else { continue }
+            result[date] = candidates
+                .filter { $0.index.score == highestScore }
+                .sorted { $0.location.name.localizedCompare($1.location.name) == .orderedAscending }
+                .first?
+                .location.id
+        }
+        return result
+    }
+
+    /// 天気を取得できず、月と光害だけで見積もった指数のセルがあるか。凡例を出すかどうかの判定に使う。
+    var hasWeatherlessEstimates: Bool {
+        matrix.cellsByID.values.contains { cell in
+            guard let index = cell.index else { return false }
+            return !index.hasWeatherData
+        }
     }
 
     func cell(for locationID: UUID, date: Date) -> ComparisonCell? {
-        guard let matrixDate = matchingMatrixDate(for: date) else { return nil }
+        let matrix = matrix
+        guard let matrixDate = Self.matchingDate(for: date, in: matrix) else { return nil }
         return matrix.cellsByID[ComparisonCell.makeID(locationID: locationID, date: matrixDate)]
     }
 
@@ -365,9 +441,13 @@ final class DashboardViewModel {
         return best?.date
     }
 
-    private func matchingMatrixDate(for date: Date) -> Date? {
+    private static func matchingDate(for date: Date, in matrix: ComparisonMatrix) -> Date? {
+        // ビューは列の日付そのものを渡すため、まず完全一致で探す（セル描画のたびに暦の比較をしない）。
+        if matrix.dates.contains(date) {
+            return date
+        }
         // 列の日付は暦日を表すため、列を作ったタイムゾーンで同じ日かを判定する。
-        matrix.dates.first {
+        return matrix.dates.first {
             ObservationTimeZone.isDate($0, inSameDayAs: date, timeZone: matrix.columnTimeZone)
         }
     }
@@ -394,12 +474,8 @@ final class DashboardViewModel {
             timeZone: columnTimeZone,
             locations: locations
         )
-        let cellsByID = Dictionary(uniqueKeysWithValues: locations.flatMap { location in
-            dates.map { date in
-                let cell = ComparisonCell(locationID: location.id, date: date, loadState: .loading)
-                return (cell.id, cell)
-            }
-        })
+        // 他の端末や旧版が書いた一覧に同じ ID が重なっていても落ちないよう、重複は先のものを残す。
+        let cellsByID = ComparisonController.makeLoadingCells(locations: locations, dates: dates)
         return ComparisonMatrix(
             locations: locations,
             dates: dates,
@@ -447,7 +523,7 @@ final class DashboardViewModel {
         // 一定時間だけ undo を許可し、期限切れ後は自動で候補を外す。
         let id = UUID()
         let resetTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(5))
+            try? await Task.sleep(for: Self.swapUndoDuration)
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 self?.removePendingSwap(id: id)
@@ -474,6 +550,7 @@ final class DashboardViewModel {
         refreshTask?.cancel()
         refreshGeneration += 1
         let generation = refreshGeneration
+        lastRefreshRequestDate = referenceDate
 
         let locations = availableFavorites.filter { selectedIDs.contains($0.id) }
         if locations.isEmpty {

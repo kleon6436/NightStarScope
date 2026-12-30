@@ -239,7 +239,7 @@ struct UpcomingNightsGrid: View {
 
     private func moonIcon(night: NightSummary) -> some View {
         Image(systemName: night.moonPhaseIcon)
-            .foregroundStyle(Color.indigo)
+            .foregroundStyle(Color.celestialAccent)
             .accessibilityHidden(true)
     }
 

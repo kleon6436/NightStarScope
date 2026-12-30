@@ -477,6 +477,99 @@ final class DashboardViewModelTests: XCTestCase {
         XCTAssertEqual(controller.lastLocations?.map(\.id), [favorites[0].id, favorites[2].id])
     }
 
+    // MARK: - 自動更新
+
+    func test_needsAutomaticRefresh_beforeFirstRefresh_isTrue() {
+        let store = InMemoryFavoriteStore(favorites: makeFavorites(count: 2))
+        let viewModel = DashboardViewModel(comparisonController: StubComparisonController(), favoriteStore: store)
+
+        XCTAssertTrue(viewModel.needsAutomaticRefresh(now: Date(timeIntervalSince1970: 1_700_000_000)))
+    }
+
+    func test_needsAutomaticRefresh_withoutSelection_isFalse() {
+        let store = InMemoryFavoriteStore(favorites: [])
+        let viewModel = DashboardViewModel(comparisonController: StubComparisonController(), favoriteStore: store)
+
+        XCTAssertFalse(viewModel.needsAutomaticRefresh(now: Date(timeIntervalSince1970: 1_700_000_000)))
+    }
+
+    func test_needsAutomaticRefresh_followsIntervalSinceLastRefresh() async throws {
+        let store = InMemoryFavoriteStore(favorites: makeFavorites(count: 2))
+        let viewModel = DashboardViewModel(comparisonController: StubComparisonController(), favoriteStore: store)
+        // 同じ暦日の中で間隔だけを確かめるため、端末の暦で正午を基準にする。
+        let noon = try XCTUnwrap(
+            Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: Date(timeIntervalSince1970: 1_700_000_000))
+        )
+
+        await viewModel.refresh(referenceDate: noon)
+
+        XCTAssertFalse(viewModel.needsAutomaticRefresh(now: noon.addingTimeInterval(60)))
+        XCTAssertTrue(
+            viewModel.needsAutomaticRefresh(now: noon.addingTimeInterval(DashboardViewModel.automaticRefreshInterval))
+        )
+    }
+
+    /// 間隔が経っていなくても、暦日が変わったら列の日付が古くなるため取り直す。
+    func test_needsAutomaticRefresh_whenCalendarDayChanged_isTrue() async throws {
+        let store = InMemoryFavoriteStore(favorites: makeFavorites(count: 2))
+        let viewModel = DashboardViewModel(comparisonController: StubComparisonController(), favoriteStore: store)
+        let beforeMidnight = try XCTUnwrap(
+            Calendar.current.date(bySettingHour: 23, minute: 55, second: 0, of: Date(timeIntervalSince1970: 1_700_000_000))
+        )
+
+        await viewModel.refresh(referenceDate: beforeMidnight)
+
+        XCTAssertTrue(viewModel.needsAutomaticRefresh(now: beforeMidnight.addingTimeInterval(10 * 60)))
+    }
+
+    func test_refreshIfStale_skipsWhenRecentlyRefreshed() async throws {
+        let store = InMemoryFavoriteStore(favorites: makeFavorites(count: 2))
+        let controller = StubComparisonController()
+        let viewModel = DashboardViewModel(comparisonController: controller, favoriteStore: store)
+        let noon = try XCTUnwrap(
+            Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: Date(timeIntervalSince1970: 1_700_000_000))
+        )
+
+        await viewModel.refresh(referenceDate: noon)
+        let callsAfterFirstRefresh = controller.computeMatrixCalls
+
+        await viewModel.refreshIfStale(now: noon.addingTimeInterval(60))
+        XCTAssertEqual(controller.computeMatrixCalls, callsAfterFirstRefresh)
+
+        await viewModel.refreshIfStale(now: noon.addingTimeInterval(DashboardViewModel.automaticRefreshInterval))
+        XCTAssertEqual(controller.computeMatrixCalls, callsAfterFirstRefresh + 1)
+    }
+
+    // MARK: - 検索結果の表示名
+
+    func test_displayName_usesMapItemName() {
+        let mapItem = makeTestMapItem(latitude: 35.0, longitude: 135.0, name: "Akashi")
+
+        XCTAssertEqual(DashboardViewModel.displayName(for: mapItem), "Akashi")
+    }
+
+    /// 名前の無い検索結果を「現在地」として保存しない。住所も無ければ座標を名前にする。
+    func test_displayName_withoutNameOrAddress_fallsBackToCoordinate() {
+        let mapItem = makeTestMapItem(latitude: 35.0, longitude: 135.0, name: nil)
+        // MapKit が既定の名前を補う環境では、その名前がそのまま使われる。
+        guard mapItem.name == nil else { return }
+
+        XCTAssertEqual(
+            DashboardViewModel.displayName(for: mapItem),
+            DisplayFormat.coordinate(latitude: 35.0, longitude: 135.0)
+        )
+    }
+
+    func test_requestSearchFocus_advancesTrigger() {
+        let store = InMemoryFavoriteStore(favorites: [])
+        let viewModel = DashboardViewModel(comparisonController: StubComparisonController(), favoriteStore: store)
+        let before = viewModel.searchFocusTrigger
+
+        viewModel.requestSearchFocus()
+
+        XCTAssertEqual(viewModel.searchFocusTrigger, before + 1)
+    }
+
     func test_favoriteUpdates_pruneSelectionAndRefreshWhenSelectionRemains() async {
         let favorites = makeFavorites(count: 3)
         let store = InMemoryFavoriteStore(favorites: favorites)

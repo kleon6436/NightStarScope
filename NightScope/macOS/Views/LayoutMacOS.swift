@@ -23,8 +23,12 @@ enum LayoutMacOS {
     static let dashboardDefaultWidth: CGFloat = 1100
     /// ダッシュボードウィンドウの初期高
     static let dashboardDefaultHeight: CGFloat = 720
-    /// 月齢カレンダーウィンドウの最小幅
-    static let lunarCalendarMinWidth: CGFloat = 640
+    /// 月齢カレンダーウィンドウのカレンダー側の最小幅
+    static let lunarCalendarGridMinWidth: CGFloat = 380
+    /// 月齢カレンダーウィンドウの詳細パネルの幅
+    static let lunarCalendarDetailWidth: CGFloat = 240
+    /// 月齢カレンダーウィンドウの最小幅。カレンダー・詳細パネルと、その間と右端の余白が収まる幅。
+    static let lunarCalendarMinWidth: CGFloat = lunarCalendarGridMinWidth + lunarCalendarDetailWidth + Spacing.md * 2
     /// 月齢カレンダーウィンドウの最小高
     static let lunarCalendarMinHeight: CGFloat = 520
     /// 月齢カレンダーウィンドウの初期幅

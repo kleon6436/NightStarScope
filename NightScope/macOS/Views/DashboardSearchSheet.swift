@@ -31,47 +31,28 @@ struct DashboardSearchSection: View {
     }
 
     private var searchBar: some View {
-        HStack(spacing: Spacing.xs) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-
-            TextField(
-                L10n.tr("地名検索"),
-                text: Binding(
-                    get: { viewModel.searchText },
-                    set: { viewModel.searchText = $0 }
-                )
-            )
-            .textFieldStyle(.plain)
-            .focused($searchFieldFocused)
-            .accessibilityLabel(L10n.tr("地名検索"))
-            .onSubmit(handleSubmit)
-            .onChange(of: viewModel.searchText) { _, newValue in
-                viewModel.updateSearchText(newValue)
-            }
-
-            if searchController.state.isSearching {
-                ProgressView()
-                    .controlSize(.small)
-                    .accessibilityLabel(L10n.tr("検索中…"))
-            }
-
-            if !viewModel.searchText.isEmpty {
-                Button {
-                    viewModel.clearSearch()
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .symbolRenderingMode(.hierarchical)
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .accessibilityLabel(L10n.tr("検索語を消去"))
-            }
-        }
-        .padding(.horizontal, Spacing.sm)
-        .padding(.vertical, Spacing.xs)
+        MacSearchBar(
+            prompt: L10n.tr("地名検索"),
+            text: Binding(
+                get: { viewModel.searchText },
+                set: { viewModel.updateSearchText($0) }
+            ),
+            isSearching: searchController.state.isSearching,
+            isFocused: $searchFieldFocused,
+            onSubmit: handleSubmit,
+            onClear: viewModel.clearSearch
+        )
         .inlineBannerSurface()
+        // サイドバーの検索欄と同じく、Esc で検索を取り消す。
+        .onKeyPress(.escape) {
+            viewModel.clearSearch()
+            searchFieldFocused = false
+            return .handled
+        }
+        .suppressingInitialAutoFocus($searchFieldFocused, requestTrigger: viewModel.searchFocusTrigger)
+        .onChange(of: viewModel.searchFocusTrigger) {
+            searchFieldFocused = true
+        }
     }
 
     @ViewBuilder
@@ -227,7 +208,7 @@ private struct DashboardSearchResultRow: View {
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 4) {
-                Text(mapItem.name ?? L10n.tr("現在地"))
+                Text(displayName)
                     .font(.headline)
                     .foregroundStyle(.primary)
                     .lineLimit(2)
@@ -243,14 +224,19 @@ private struct DashboardSearchResultRow: View {
         }
     }
 
+    /// お気に入りへ保存するときと同じ名前を出す。
+    private var displayName: String {
+        DashboardViewModel.displayName(for: mapItem)
+    }
+
     private var accessibilityLabel: String {
-        let name = mapItem.name ?? L10n.tr("現在地")
+        let name = displayName
         if existingFavorite != nil {
             return isSelected
                 ? "\(name)、\(L10n.tr("選択中"))"
                 : "\(name)、\(L10n.tr("登録済み"))"
         }
-        return "\(name)、\(L10n.tr("+ 登録"))"
+        return "\(name)、\(L10n.tr("登録"))"
     }
 
     private var accessibilityValue: String {
@@ -303,7 +289,7 @@ private struct DashboardSearchResultRow: View {
             Button {
                 _ = viewModel.registerAndSelect(mapItem)
             } label: {
-                Label(L10n.tr("+ 登録"), systemImage: "plus.circle.fill")
+                Label(L10n.tr("登録"), systemImage: "plus.circle.fill")
             }
             .buttonStyle(.borderedProminent)
             .accessibilityHint(L10n.tr("お気に入りに追加してリストに加えます"))

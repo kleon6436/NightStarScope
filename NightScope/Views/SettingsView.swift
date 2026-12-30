@@ -6,6 +6,10 @@ struct SettingsView<PlatformSections: View>: View {
     @Bindable private var observationModePreference: ObservationModePreference
     private let favoriteSyncReconciler: FavoriteSyncReconciler?
     private let platformSections: PlatformSections
+    #if os(macOS)
+    /// 最後に開いていたタブ。ヘルプメニューから「情報」タブを直接開くときもこの値を書き換える。
+    @AppStorage(AppSettingsKeys.settingsSelectedTab) private var selectedTab: SettingsTab = .general
+    #endif
 
     init(
         observationModePreference: ObservationModePreference = ObservationModePreference(),
@@ -30,36 +34,42 @@ struct SettingsView<PlatformSections: View>: View {
     #if os(macOS)
     /// macOS は設定ウィンドウの慣習に合わせ、種類ごとのタブに分ける。
     private var tabContent: some View {
-        TabView {
-            Tab("一般", systemImage: "gearshape") {
-                settingsForm {
+        TabView(selection: $selectedTab) {
+            Tab("一般", systemImage: "gearshape", value: SettingsTab.general) {
+                fittedSettingsForm {
                     SettingsWeatherSection()
                     SettingsObservationModeSection(observationModePreference: observationModePreference)
                     platformSections
                 }
             }
-            Tab("星空マップ", systemImage: AppIcons.Astronomy.sparkles) {
-                settingsForm {
+            Tab("星空マップ", systemImage: AppIcons.Astronomy.sparkles, value: SettingsTab.starMap) {
+                fittedSettingsForm {
                     StarMapDisplaySettingsSection()
                 }
             }
-            Tab("同期", systemImage: "icloud") {
-                settingsForm {
+            Tab("同期", systemImage: "icloud", value: SettingsTab.sync) {
+                fittedSettingsForm {
                     SettingsSyncSection(reconciler: favoriteSyncReconciler)
                 }
             }
-            Tab("情報", systemImage: "info.circle") {
-                settingsForm {
+            Tab("情報", systemImage: "info.circle", value: SettingsTab.about) {
+                // クレジットは長く、開閉でも高さが変わるため、このタブだけ固定の高さでスクロールさせる。
+                Form {
                     SettingsAboutSections()
                 }
+                .formStyle(.grouped)
+                .frame(width: SettingsLayout.macWindowWidth, height: SettingsLayout.macAboutTabHeight)
             }
         }
-        .frame(width: SettingsLayout.macWindowWidth, height: SettingsLayout.macWindowHeight)
     }
 
-    private func settingsForm<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+    /// 項目の少ないタブ用のフォーム。下に空白が残らないよう、高さを内容に合わせる。
+    private func fittedSettingsForm<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         Form(content: content)
             .formStyle(.grouped)
+            .scrollDisabled(true)
+            .frame(width: SettingsLayout.macWindowWidth)
+            .fixedSize(horizontal: false, vertical: true)
     }
     #else
     private var formContent: some View {
@@ -85,8 +95,16 @@ struct SettingsView<PlatformSections: View>: View {
 private enum SettingsLayout {
     /// macOS の設定ウィンドウの幅
     static let macWindowWidth: CGFloat = 520
-    /// macOS の設定ウィンドウの高さ。タブを切り替えてもウィンドウの大きさが変わらないよう固定する。
-    static let macWindowHeight: CGFloat = 460
+    /// macOS の「情報」タブの高さ。ほかのタブは内容に合わせた高さにする。
+    static let macAboutTabHeight: CGFloat = 460
+}
+
+/// macOS の設定ウィンドウのタブ。
+enum SettingsTab: String {
+    case general
+    case starMap
+    case sync
+    case about
 }
 
 extension SettingsView where PlatformSections == EmptyView {
@@ -109,7 +127,7 @@ private struct SettingsSyncSection: View {
     @State private var isFavoriteImportPresented = false
 
     var body: some View {
-        Section("iCloud 同期") {
+        Section {
             Toggle("お気に入り地点を同期する", isOn: $iCloudSyncEnabled)
                 .onAppear {
                     reconciler?.refresh()
@@ -119,28 +137,45 @@ private struct SettingsSyncSection: View {
                         FavoriteSyncImportView(reconciler: reconciler)
                     }
                 }
-            Text(L10n.format("macOS・iPhone でお気に入りを共有します。切り替えは %@ を次に起動したときに反映されます。", AppDisplayName.current))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
             if reconciler?.isPendingRestart == true {
                 // 切り替えた直後は何も起きないように見えるため、まだ反映されていないことを明示する。
-                Label(L10n.format("この変更はまだ反映されていません。%@ を再起動してください。", AppDisplayName.current), systemImage: "arrow.clockwise.circle")
-                    .font(.callout)
-                    .foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
+                // 文字までオレンジにすると行の上で読みにくいため、色はアイコンだけに付ける。
+                Label {
+                    Text(L10n.format("この変更はまだ反映されていません。%@ を再起動してください。", AppDisplayName.current))
+                        .fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: "arrow.clockwise.circle.fill")
+                        .foregroundStyle(.orange)
+                }
+                .font(.callout)
+            }
+            if reconciler?.isSyncStalled == true {
+                // 容量の上限を超えると iCloud への保存が止まるが、一覧はこの端末で使い続けられるため気づきにくい。
+                Label {
+                    Text("お気に入りが iCloud の容量の上限を超えたため、同期が止まっています。地点を減らすと再開します。")
+                        .fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: "exclamationmark.icloud.fill")
+                        .foregroundStyle(.orange)
+                }
+                .font(.callout)
             }
             if let reconciler {
                 FavoriteSyncSettingsRows(reconciler: reconciler) {
                     isFavoriteImportPresented = true
                 }
             }
+        } header: {
+            Text("iCloud 同期")
+        } footer: {
+            Text(L10n.format("macOS・iPhone でお気に入りを共有します。切り替えは %@ を次に起動したときに反映されます。", AppDisplayName.current))
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }
 
 private struct SettingsWeatherSection: View {
-    @AppStorage("windSpeedUnit") private var windSpeedUnit: String = WindSpeedUnit.kmh.rawValue
+    @AppStorage(AppSettingsKeys.windSpeedUnit) private var windSpeedUnit: String = WindSpeedUnit.kmh.rawValue
 
     var body: some View {
         Section("天気表示") {
@@ -213,7 +248,8 @@ private struct SettingsAboutView: View {
             SettingsAboutSections()
         }
         .formStyle(.grouped)
-        .navigationTitle("アプリ情報")
+        // 遷移元の行と同じ名前にして、どこへ移ったかが分かるようにする。
+        .navigationTitle("データソースとクレジット")
     }
 }
 
@@ -239,9 +275,9 @@ private struct SettingsAboutSections: View {
                 note: "バンドル済みデータを優先して利用します。",
                 attribution: "Contains modified World Atlas of Artificial Night Sky Brightness data © Falchi et al. 2016, GFZ Data Services (DOI: 10.5880/GFZ.1.4.2016.001), licensed under CC BY 4.0.",
                 links: [
-                    SettingsDataSourceLink(title: "Falchi DOI", destination: SettingsAboutLinks.falchiDOI),
-                    SettingsDataSourceLink(title: "CC BY 4.0", destination: SettingsAboutLinks.ccBy40),
-                ],
+                    SettingsDataSourceLink(title: "Falchi DOI", urlString: SettingsAboutLinks.falchiDOI),
+                    SettingsDataSourceLink(title: "CC BY 4.0", urlString: SettingsAboutLinks.ccBy40),
+                ].compactMap { $0 },
                 showsWeatherBadge: false
             ),
             SettingsDataSource(
@@ -252,9 +288,9 @@ private struct SettingsAboutSections: View {
                 note: "未配置の場合は一部表示・計算が簡略化されます。",
                 attribution: "produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.",
                 links: [
-                    SettingsDataSourceLink(title: "Copernicus DEM データ概要", destination: SettingsAboutLinks.copernicusLicense),
-                    SettingsDataSourceLink(title: "Copernicus DEM ライセンス", destination: SettingsAboutLinks.copernicusLicensePDF),
-                ],
+                    SettingsDataSourceLink(title: "Copernicus DEM データ概要", urlString: SettingsAboutLinks.copernicusLicense),
+                    SettingsDataSourceLink(title: "Copernicus DEM ライセンス", urlString: SettingsAboutLinks.copernicusLicensePDF),
+                ].compactMap { $0 },
                 showsWeatherBadge: false
             ),
             SettingsDataSource(
@@ -265,9 +301,9 @@ private struct SettingsAboutSections: View {
                 note: nil,
                 attribution: "Star data derived from the HYG Database v4.1 by David Nash (https://github.com/astronexus/HYG-Database), licensed under CC BY-SA 4.0. The bundled star list is a derivative work distributed under the same license.",
                 links: [
-                    SettingsDataSourceLink(title: "HYG Database (GitHub)", destination: SettingsAboutLinks.hygDatabase),
-                    SettingsDataSourceLink(title: "CC BY-SA 4.0", destination: SettingsAboutLinks.ccBySa40),
-                ],
+                    SettingsDataSourceLink(title: "HYG Database (GitHub)", urlString: SettingsAboutLinks.hygDatabase),
+                    SettingsDataSourceLink(title: "CC BY-SA 4.0", urlString: SettingsAboutLinks.ccBySa40),
+                ].compactMap { $0 },
                 showsWeatherBadge: false
             ),
             SettingsDataSource(
@@ -278,8 +314,8 @@ private struct SettingsAboutSections: View {
                 note: nil,
                 attribution: "BSD 3-Clause notice: Copyright (c) Olaf Frohn. Redistribution and use in source and binary forms, with or without modification, are permitted provided that the copyright notice, license conditions, and disclaimer are retained. Provided \"as is\" without warranties.",
                 links: [
-                    SettingsDataSourceLink(title: "d3-celestial LICENSE", destination: SettingsAboutLinks.d3CelestialLicense),
-                ],
+                    SettingsDataSourceLink(title: "d3-celestial LICENSE", urlString: SettingsAboutLinks.d3CelestialLicense),
+                ].compactMap { $0 },
                 showsWeatherBadge: false
             ),
         ]
@@ -306,13 +342,13 @@ private struct SettingsAboutSections: View {
 }
 
 private enum SettingsAboutLinks {
-    static let falchiDOI = URL(string: "https://doi.org/10.5880/GFZ.1.4.2016.001")!
-    static let ccBy40 = URL(string: "https://creativecommons.org/licenses/by/4.0/")!
-    static let copernicusLicense = URL(string: "https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM")!
-    static let copernicusLicensePDF = URL(string: "https://documentation.dataspace.copernicus.eu/APIs/SentinelHub/Data/DEM/resources/license/License-COPDEM-30.pdf")!
-    static let hygDatabase = URL(string: "https://github.com/astronexus/HYG-Database")!
-    static let ccBySa40 = URL(string: "https://creativecommons.org/licenses/by-sa/4.0/")!
-    static let d3CelestialLicense = URL(string: "https://github.com/ofrohn/d3-celestial/blob/master/LICENSE")!
+    static let falchiDOI = "https://doi.org/10.5880/GFZ.1.4.2016.001"
+    static let ccBy40 = "https://creativecommons.org/licenses/by/4.0/"
+    static let copernicusLicense = "https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM"
+    static let copernicusLicensePDF = "https://documentation.dataspace.copernicus.eu/APIs/SentinelHub/Data/DEM/resources/license/License-COPDEM-30.pdf"
+    static let hygDatabase = "https://github.com/astronexus/HYG-Database"
+    static let ccBySa40 = "https://creativecommons.org/licenses/by-sa/4.0/"
+    static let d3CelestialLicense = "https://github.com/ofrohn/d3-celestial/blob/master/LICENSE"
 }
 
 private struct SettingsDataSource: Identifiable {
@@ -329,6 +365,13 @@ private struct SettingsDataSource: Identifiable {
 private struct SettingsDataSourceLink: Identifiable {
     let title: LocalizedStringKey
     let destination: URL
+
+    /// URL として解釈できない文字列ならリンクを作らない（行からそのリンクだけが消える）。
+    init?(title: LocalizedStringKey, urlString: String) {
+        guard let destination = URL(string: urlString) else { return nil }
+        self.title = title
+        self.destination = destination
+    }
 
     var id: String {
         destination.absoluteString

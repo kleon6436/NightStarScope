@@ -4,7 +4,8 @@ import AppKit
 /// アプリ全体のルートとなる split view 画面。
 struct ContentView: View {
     @State private var rootStore: AppRootStore
-    @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    /// サイドバーを畳んだ状態。ウィンドウごとに保存し、次回起動時に復元する。
+    @SceneStorage("mainWindow.isSidebarHidden") private var isSidebarHidden = false
     @Environment(\.scenePhase) private var scenePhase
 
     @MainActor
@@ -20,8 +21,15 @@ struct ContentView: View {
         )
     }
 
+    private var columnVisibility: Binding<NavigationSplitViewVisibility> {
+        Binding(
+            get: { isSidebarHidden ? .detailOnly : .all },
+            set: { isSidebarHidden = $0 == .detailOnly }
+        )
+    }
+
     var body: some View {
-        NavigationSplitView(columnVisibility: $columnVisibility) {
+        NavigationSplitView(columnVisibility: columnVisibility) {
             SidebarView(
                 viewModel: rootStore.sidebarViewModel,
                 selectedDate: selectedDateBinding,
@@ -36,7 +44,6 @@ struct ContentView: View {
                 ideal: LayoutMacOS.sidebarIdealWidth,
                 max: LayoutMacOS.sidebarMaxWidth
             )
-            .navigationTitle(AppDisplayName.current)
         } detail: {
             DetailView(
                 viewModel: rootStore.detailViewModel,
@@ -64,9 +71,7 @@ struct ContentView: View {
         // 詳細側をクリックした直後でもメニューが使えるよう、ウィンドウ単位で公開する。
         .focusedSceneValue(\.selectedDate, selectedDateBinding)
         .focusedSceneValue(\.observationTimeZone, rootStore.detailViewModel.selectedTimeZone)
-        .focusedSceneValue(\.refreshAction, {
-            rootStore.appController.refreshExternalDataInBackground()
-        })
+        .focusedSceneValue(\.refreshAction, refreshAction)
         .focusedSceneValue(\.focusSearchAction, focusSearchField)
         .focusedSceneValue(\.currentLocationAction, {
             rootStore.appController.locationController.requestCurrentLocation()
@@ -76,14 +81,21 @@ struct ContentView: View {
         })
     }
 
+    /// メニューの「データを更新」（⌘R）。ツールバーの更新ボタンと同じく、取得中は無効にする。
+    private var refreshAction: (() -> Void)? {
+        guard !rootStore.detailViewModel.isWeatherLoading else { return nil }
+        let appController = rootStore.appController
+        return { appController.refreshExternalDataInBackground() }
+    }
+
     private func focusSearchField() {
         let locationController = rootStore.appController.locationController
-        guard columnVisibility == .detailOnly else {
+        guard isSidebarHidden else {
             locationController.searchFocusTrigger += 1
             return
         }
         // サイドバーを畳んでいると検索欄が無いため、先に開いてからフォーカスを移す。
-        columnVisibility = .all
+        isSidebarHidden = false
         Task { @MainActor in
             locationController.searchFocusTrigger += 1
         }

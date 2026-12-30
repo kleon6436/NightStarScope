@@ -86,6 +86,10 @@ struct SidebarView: View {
             searchField
             searchResultsList
             mapView
+            if shouldShowLightPollutionOverlay {
+                // 光害タイルの色だけでは明暗の向きが分からないため、地図の直下に凡例を添える。
+                LightPollutionLegend()
+            }
             selectedLocationRow
             favoriteSyncNotice
             favoritesSection
@@ -104,14 +108,14 @@ struct SidebarView: View {
     }
 
     private var mapModePickerRow: some View {
-        SidebarLocationModePicker(
-            locationInputMode: Binding(
-                get: { locationInputMode },
-                set: { locationInputMode = $0 }
-            ),
-            isLoadingLightPollution: viewModel.isLightPollutionLoading,
-            bortleClass: viewModel.lightPollutionBortleClass
-        )
+        Picker("", selection: $locationInputMode) {
+            Text("地図").tag(LocationInputMode.map)
+            Text("光害").tag(LocationInputMode.lightPollutionMap)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .fixedSize()
+        .accessibilityLabel(L10n.tr("地図表示モード"))
     }
 
     private var searchField: some View {
@@ -124,6 +128,7 @@ struct SidebarView: View {
             onUpArrow: handleSearchUpArrow,
             onEscape: handleSearchEscape
         )
+        .suppressingInitialAutoFocus($isSearchFocused, requestTrigger: viewModel.searchFocusTrigger)
         .onChange(of: viewModel.searchFocusTrigger) {
             isSearchFocused = true
         }
@@ -214,7 +219,14 @@ struct SidebarView: View {
 
     private var selectedLocationRow: some View {
         HStack {
-            selectedLocationLabel
+            // 光害の値は星空指数に効くため、地図の表示モードによらず観測地の情報として常に出す。
+            VStack(alignment: .leading, spacing: Spacing.xxs) {
+                selectedLocationLabel
+                SidebarBortleLabel(
+                    isLoading: viewModel.isLightPollutionLoading,
+                    bortleClass: viewModel.lightPollutionBortleClass
+                )
+            }
             Spacer()
             Button {
                 viewModel.toggleCurrentLocationFavorite()
@@ -257,6 +269,7 @@ struct SidebarView: View {
                 favorites: viewModel.favorites,
                 scores: viewModel.favoriteTonightScores,
                 isRefreshing: viewModel.isRefreshingFavoriteScores,
+                selectedCoordinate: viewModel.selectedCoordinate,
                 onSelect: viewModel.selectFavorite,
                 onDelete: viewModel.removeFavorite
             )
@@ -374,21 +387,111 @@ private struct SidebarSearchField: View {
     let onEscape: () -> KeyPress.Result
 
     var body: some View {
-        TextField("場所を検索", text: $searchText)
-            .textFieldStyle(.roundedBorder)
-            .focused(isSearchFocused)
-            .accessibilityLabel(L10n.tr("場所を検索"))
-            .overlay(alignment: .trailing) {
-                if isSearching {
-                    ProgressView()
-                        .controlSize(.small)
-                        .padding(.trailing, Spacing.xs)
-                }
+        MacSearchBar(
+            prompt: L10n.tr("場所を検索"),
+            text: $searchText,
+            isSearching: isSearching,
+            isFocused: isSearchFocused,
+            onSubmit: onSubmit,
+            onClear: { _ = onEscape() }
+        )
+        .sidebarListSurface()
+        .onKeyPress(.downArrow, action: onDownArrow)
+        .onKeyPress(.upArrow, action: onUpArrow)
+        .onKeyPress(.escape, action: onEscape)
+    }
+}
+
+/// ウィンドウを開いた直後にシステムが最初の入力欄へ当てるフォーカスを、最初の 1 回だけ外す。
+/// 何も入力していないのに検索欄だけが強調されるのを防ぐ。⌘F（`requestTrigger` の変化）やクリックでは通常どおり当たる。
+private struct InitialAutoFocusSuppressor<Trigger: Equatable>: ViewModifier {
+    let isFocused: FocusState<Bool>.Binding
+    let requestTrigger: Trigger
+    @State private var isAwaitingAutoFocus = true
+
+    /// 自動フォーカスはウィンドウ表示の直後にしか来ないため、この時間を過ぎたら以後は外さない。
+    private static var gracePeriod: Duration { .milliseconds(600) }
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: requestTrigger) {
+                isAwaitingAutoFocus = false
             }
-            .onSubmit(onSubmit)
-            .onKeyPress(.downArrow, action: onDownArrow)
-            .onKeyPress(.upArrow, action: onUpArrow)
-            .onKeyPress(.escape, action: onEscape)
+            .onChange(of: isFocused.wrappedValue) { _, newValue in
+                guard newValue, isAwaitingAutoFocus else { return }
+                isAwaitingAutoFocus = false
+                isFocused.wrappedValue = false
+            }
+            .task {
+                try? await Task.sleep(for: Self.gracePeriod)
+                isAwaitingAutoFocus = false
+            }
+    }
+}
+
+extension View {
+    /// 表示直後の自動フォーカスだけを外す。`requestTrigger` には利用者の操作でフォーカスを求める値を渡す。
+    func suppressingInitialAutoFocus<Trigger: Equatable>(
+        _ isFocused: FocusState<Bool>.Binding,
+        requestTrigger: Trigger
+    ) -> some View {
+        modifier(InitialAutoFocusSuppressor(isFocused: isFocused, requestTrigger: requestTrigger))
+    }
+}
+
+/// 虫眼鏡・入力欄・検索中の表示・消去ボタンを 1 行に並べた検索バー。
+/// サイドバーとダッシュボードで同じ見た目と操作にするため、ここ 1 か所で組み立てる。面（背景）は呼び出し側で付ける。
+struct MacSearchBar: View {
+    let prompt: String
+    @Binding var text: String
+    let isSearching: Bool
+    let isFocused: FocusState<Bool>.Binding
+    let onSubmit: () -> Void
+    let onClear: () -> Void
+
+    /// フォーカス中に出す枠線の太さ
+    private static let focusRingWidth: CGFloat = 1.5
+
+    var body: some View {
+        HStack(spacing: Spacing.xs) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+
+            TextField(prompt, text: $text)
+                .textFieldStyle(.plain)
+                .focused(isFocused)
+                .accessibilityLabel(prompt)
+                .onSubmit(onSubmit)
+
+            if isSearching {
+                ProgressView()
+                    .controlSize(.small)
+                    .accessibilityLabel(L10n.tr("検索中…"))
+            }
+
+            if !text.isEmpty {
+                Button(action: onClear) {
+                    Image(systemName: "xmark.circle.fill")
+                        .symbolRenderingMode(.hierarchical)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help(L10n.tr("検索語を消去"))
+                .accessibilityLabel(L10n.tr("検索語を消去"))
+            }
+        }
+        .padding(.horizontal, Spacing.sm)
+        .padding(.vertical, Spacing.xs)
+        // 入力欄の外側の余白をクリックしても入力を始められるようにする。
+        .contentShape(Rectangle())
+        .onTapGesture { isFocused.wrappedValue = true }
+        .overlay {
+            // plain の入力欄は標準のフォーカスリングを出さないため、バー全体に細い枠で示す。
+            RoundedRectangle(cornerRadius: Layout.smallCornerRadius, style: .continuous)
+                .strokeBorder(Color.accentColor, lineWidth: Self.focusRingWidth)
+                .opacity(isFocused.wrappedValue ? 1 : 0)
+        }
     }
 }
 
@@ -404,59 +507,6 @@ private extension SidebarView {
     }
 }
 
-private extension SidebarView {
-    struct SidebarLocationModePicker: View {
-        @Binding private var locationInputMode: LocationInputMode
-        let isLoadingLightPollution: Bool
-        let bortleClass: Double?
-
-        init(
-            locationInputMode: Binding<LocationInputMode>,
-            isLoadingLightPollution: Bool,
-            bortleClass: Double?
-        ) {
-            self._locationInputMode = locationInputMode
-            self.isLoadingLightPollution = isLoadingLightPollution
-            self.bortleClass = bortleClass
-        }
-
-        var body: some View {
-            // 切り替えの幅は言語で変わる。1 行に収まらない幅では 2 段に分け、
-            // サイドバーの中身が列幅を超えて左端が切れないようにする。
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 0) {
-                    modePicker
-                        .fixedSize()
-                    Spacer(minLength: Spacing.xs)
-                    bortleLabel
-                }
-
-                VStack(alignment: .trailing, spacing: Spacing.xxs) {
-                    modePicker
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    bortleLabel
-                }
-            }
-        }
-
-        private var modePicker: some View {
-            Picker("", selection: $locationInputMode) {
-                Text("地図").tag(LocationInputMode.map)
-                Text("光害").tag(LocationInputMode.lightPollutionMap)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .accessibilityLabel(L10n.tr("地図表示モード"))
-        }
-
-        private var bortleLabel: some View {
-            SidebarBortleLabel(isLoading: isLoadingLightPollution, bortleClass: bortleClass)
-                .opacity(locationInputMode == .lightPollutionMap ? 1 : 0)
-                .accessibilityHidden(locationInputMode != .lightPollutionMap)
-        }
-    }
-}
-
 private struct SidebarBortleLabel: View {
     let isLoading: Bool
     let bortleClass: Double?
@@ -468,23 +518,24 @@ private struct SidebarBortleLabel: View {
                     .controlSize(.small)
                     .accessibilityLabel(L10n.tr("光害データを取得中"))
             } else if let bortleClass {
-                Text(String(format: "Bortle %.0f", bortleClass))
-                    .font(.caption)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(color(for: bortleClass))
-                    .accessibilityLabel(L10n.format("光害レベル: Bortle %.0f", bortleClass))
+                // ランプの色を文字色に使うと、両端のクラス（ほぼ黒・ほぼ白）が背景に溶けて読めない。
+                // 文字は通常の色にして、色は縁取り付きの丸で添える。
+                HStack(spacing: Spacing.xxs) {
+                    BortleDot(bortleClass: bortleClass)
+                    Text(L10n.format("Bortle %@", DisplayFormat.bortle(bortleClass)))
+                        .font(.caption)
+                        .fontWeight(.semibold)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(L10n.format("光害レベル: %@", DisplayFormat.bortle(bortleClass)))
             } else {
-                Text(verbatim: Placeholder.dash)
+                Text(L10n.tr("光害データなし"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .accessibilityLabel(L10n.tr("光害データなし"))
             }
         }
-        .frame(width: Layout.sidebarStatusWidth, alignment: .trailing)
-    }
-
-    private func color(for bortleClass: Double) -> Color {
-        BortleScale.color(for: bortleClass)
     }
 }
 
@@ -521,40 +572,17 @@ private struct SidebarSearchResultsList: View {
     let highlightedIndex: Int
     let onSelect: (MKMapItem) -> Void
 
-    private static let rowHeight: CGFloat = 52
-    private static let maxVisibleRows: CGFloat = 2
-
-    private var effectiveMaxHeight: CGFloat {
-        let items = searchResults.prefix(SidebarSearchInteraction.maxVisibleResults)
-        return min(CGFloat(items.count) * Self.rowHeight, Self.rowHeight * Self.maxVisibleRows)
-    }
-
     var body: some View {
         let items = Array(searchResults.prefix(SidebarSearchInteraction.maxVisibleResults).enumerated())
 
-        ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(items, id: \.offset) { index, item in
-                        searchResultRow(item: item, index: index)
-                            .id(index)
-                        if index < items.count - 1 { Divider() }
-                    }
-                }
-            }
-            // 見えるのは 2 行ぶんなので、矢印キーで動かしたハイライトを表示範囲へ追従させる。
-            .onChange(of: highlightedIndex) { _, newIndex in
-                guard items.indices.contains(newIndex) else { return }
-                proxy.scrollTo(newIndex)
+        // サイドバー全体がスクロールするため、候補は内側でスクロールさせず上限件数まですべて並べる。
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(items, id: \.offset) { index, item in
+                SearchResultRowButton(item: item, isHighlighted: highlightedIndex == index, onSelect: onSelect)
+                if index < items.count - 1 { Divider() }
             }
         }
-        .frame(maxHeight: effectiveMaxHeight)
-        .scrollBounceBehavior(.basedOnSize)
         .sidebarListSurface()
-    }
-
-    private func searchResultRow(item: MKMapItem, index: Int) -> some View {
-        SearchResultRowButton(item: item, isHighlighted: highlightedIndex == index, onSelect: onSelect)
     }
 }
 
@@ -589,16 +617,19 @@ private struct SidebarFavoritesListView: View {
     let favorites: [FavoriteLocation]
     let scores: [UUID: FavoriteTonightScore]
     let isRefreshing: Bool
+    /// 現在の観測地。一致するお気に入りを選択中として示す。
+    let selectedCoordinate: CLLocationCoordinate2D
     let onSelect: (FavoriteLocation) -> Void
     let onDelete: (FavoriteLocation) -> Void
 
-    private static let rowHeight: CGFloat = 44
-    private static let maxVisibleRows: CGFloat = 3
+    /// 削除の確認待ちになっているお気に入り。
+    @State private var pendingDeletion: FavoriteLocation?
+    /// 1 行ぶんの高さの目安。文字サイズに合わせて伸びる。
+    @ScaledMetric(relativeTo: .callout) private var estimatedRowHeight: CGFloat = 44
 
-    /// 件数に応じた表示高さ。上限を超えるとスクロールになる。
-    private var effectiveMaxHeight: CGFloat {
-        min(CGFloat(favorites.count) * Self.rowHeight, Self.rowHeight * Self.maxVisibleRows)
-    }
+    /// これを超える件数のときだけ内側でスクロールさせる。通常の件数はすべて並べ、
+    /// 極端に多いときにカレンダーが遠くへ押し出されるのを防ぐ。
+    private static let maxRowsWithoutScrolling = 8
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.xs) {
@@ -607,13 +638,39 @@ private struct SidebarFavoritesListView: View {
                 .fontWeight(.medium)
                 .foregroundStyle(.secondary)
 
-            ScrollView {
-                favoritesContent
+            Group {
+                if favorites.count > Self.maxRowsWithoutScrolling {
+                    ScrollView {
+                        favoritesContent
+                    }
+                    .frame(maxHeight: estimatedRowHeight * CGFloat(Self.maxRowsWithoutScrolling))
+                } else {
+                    favoritesContent
+                }
             }
-            .frame(maxHeight: effectiveMaxHeight)
-            .scrollBounceBehavior(.basedOnSize)
             .sidebarListSurface()
         }
+        .alert(
+            L10n.tr("お気に入りから削除しますか？"),
+            isPresented: deletionAlertBinding,
+            presenting: pendingDeletion
+        ) { favorite in
+            Button(L10n.tr("削除"), role: .destructive) {
+                onDelete(favorite)
+            }
+            Button(L10n.tr("キャンセル"), role: .cancel) {}
+        } message: { favorite in
+            Text(L10n.format("%@ をお気に入りから削除し、ダッシュボードからも外します", favorite.name))
+        }
+    }
+
+    private var deletionAlertBinding: Binding<Bool> {
+        Binding(
+            get: { pendingDeletion != nil },
+            set: { isPresented in
+                if !isPresented { pendingDeletion = nil }
+            }
+        )
     }
 
     private var favoritesContent: some View {
@@ -623,8 +680,12 @@ private struct SidebarFavoritesListView: View {
                     favorite: favorite,
                     score: scores[favorite.id],
                     isRefreshing: isRefreshing,
+                    isSelected: favorite.isNear(
+                        latitude: selectedCoordinate.latitude,
+                        longitude: selectedCoordinate.longitude
+                    ),
                     onSelect: onSelect,
-                    onDelete: onDelete
+                    onRequestDelete: { pendingDeletion = $0 }
                 )
 
                 if favorite.id != favorites.last?.id {
@@ -639,21 +700,29 @@ private struct FavoriteRowButton: View {
     let favorite: FavoriteLocation
     let score: FavoriteTonightScore?
     let isRefreshing: Bool
+    /// 現在の観測地がこのお気に入りか。
+    let isSelected: Bool
     let onSelect: (FavoriteLocation) -> Void
-    let onDelete: (FavoriteLocation) -> Void
+    /// 削除を求める。確認は一覧側のアラートで行う。
+    let onRequestDelete: (FavoriteLocation) -> Void
     @State private var isHovered = false
 
-    /// Bortle ドットの直径。
-    private static let bortleDotSize: CGFloat = 8
+    /// 選択中の行に敷く背景の濃さ
+    private static let selectedBackgroundOpacity: Double = 0.18
+    /// ホバー中の行に敷く背景の濃さ
+    private static let hoverBackgroundOpacity: Double = 0.08
+    /// 地点名と座標の行間
+    private static let textLineSpacing: CGFloat = 2
 
     var body: some View {
         Button { onSelect(favorite) } label: {
             HStack(spacing: Spacing.xs) {
                 bortleDot
 
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: Self.textLineSpacing) {
                     Text(favorite.name)
                         .font(.callout)
+                        .fontWeight(isSelected ? .semibold : .regular)
                         .lineLimit(1)
                     Text(
                         DisplayFormat.coordinate(latitude: favorite.latitude, longitude: favorite.longitude)
@@ -668,34 +737,39 @@ private struct FavoriteRowButton: View {
             .padding(.horizontal, Spacing.xs)
             .padding(.vertical, Spacing.xxs)
             .contentShape(Rectangle())
-            .background(
-                isHovered ? Color.primary.opacity(0.08) : Color.clear,
-                in: RoundedRectangle(cornerRadius: Layout.smallCornerRadius)
-            )
+            .background(rowBackground, in: RoundedRectangle(cornerRadius: Layout.smallCornerRadius))
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
         .contextMenu {
             Button(role: .destructive) {
-                onDelete(favorite)
+                onRequestDelete(favorite)
             } label: {
-                Label("削除", systemImage: "trash")
+                Label("お気に入りから削除", systemImage: "trash")
             }
         }
         .accessibilityLabel(accessibilityLabel)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityAction(named: Text(L10n.tr("お気に入りから削除"))) {
+            onRequestDelete(favorite)
+        }
+    }
+
+    private var rowBackground: Color {
+        if isSelected { return Color.accentColor.opacity(Self.selectedBackgroundOpacity) }
+        if isHovered { return Color.primary.opacity(Self.hoverBackgroundOpacity) }
+        return .clear
     }
 
     /// 光害レベルを示す先頭のドット。未取得なら中空の円で場所だけ確保する。
     @ViewBuilder
     private var bortleDot: some View {
         if let bortleClass = score?.bortleClass {
-            Circle()
-                .fill(BortleScale.color(for: bortleClass))
-                .frame(width: Self.bortleDotSize, height: Self.bortleDotSize)
+            BortleDot(bortleClass: bortleClass)
         } else {
             Circle()
                 .strokeBorder(.quaternary, lineWidth: 1)
-                .frame(width: Self.bortleDotSize, height: Self.bortleDotSize)
+                .frame(width: BortleDot.defaultDiameter, height: BortleDot.defaultDiameter)
         }
     }
 
