@@ -102,9 +102,14 @@ If elevation binaries are absent, `TerrainService` returns nil and the app runs 
 - `DashboardCommandBridge` passes selections from the macOS Dashboard window to `AppController` through a synchronous handler.
 - macOS scenes: the main `WindowGroup`, plus single-instance `Window` scenes for the Dashboard and the star map (`StarMapWindowView`, id `starMap`, ⌘⇧S). `StarMapViewModel.isStarMapOpen` follows the star map window. Settings is a `TabView` on macOS and a form on iOS, built from the same section views.
 - The observation mode (`ObservationModePreference`) applies to every score on screen: the detail view, the Dashboard matrix (`DashboardViewModel.matrix`) and the favorites' tonight scores (`SidebarViewModel.favoriteTonightScores`) all adjust for the selected mode.
-- Star map selection lives in `StarMapViewModel` (`selectionTarget` / `selectedObject` / `select(_:)` / `clearSelection()`); views show it with `StarMapSelectionInfoView`.
-- Times are shown in 24-hour form. Build time ranges with `DateFormatters.nightTimeRangeString`, and degrees, coordinates and hour counts with `DisplayFormat`, so wording stays the same across screens and languages.
+- Star map selection lives in `StarMapViewModel` (`selectionTarget` / `selectedObject` / `select(_:)` / `clearSelection()`); both platforms show it with the `StarMapSelectionInfoView` card (macOS has no separate star popover).
+- Times are shown in 24-hour form. Build time ranges with `DateFormatters.nightTimeRangeString`, degrees, coordinates, hour counts and Bortle classes with `DisplayFormat`, and short forecast dates with `ForecastCardPresentation.shortDateTemplate()`, so wording stays the same across screens and languages.
+- A string literal with interpolation passed to `Text`, `.help` and similar is extracted into the String Catalog as a new key. Pass text that is already localized with `Text(verbatim:)`.
 - Location changes cancel in-flight calculation tasks and restart them atomically via `scheduleLocationChangeHandling()`.
+- A location change shows the night calculation and Bortle class first and holds the index until weather arrives: `WeatherProviding.beginLoading()` marks the weather cards as loading, and if weather has not arrived after `AppController.provisionalIndexDelay` (8 s) a weather-less index is published and replaced later. While a weather error remains and the app is frontmost, the fetch is retried at `AppController.weatherRetryIntervals`.
+- `AppController.startForegroundRefresh()` re-runs the foreground update every 30 minutes while a scene is active. On macOS, `AppController` also follows day changes, clock/time-zone changes and wake from sleep; on iOS `iOSRootView` does this with `significantTimeChangeNotification`.
+- A favorite saved while its time zone is still provisional is rewritten when the time zone is confirmed (`confirmProvisionalFavoriteTimeZonesIfNeeded()`).
+- The iOS tabs are `AppTab`; the selected tab is restored with `@SceneStorage`, so existing case names must not change.
 - iCloud sync for favorites is opt-in (`iCloudSyncEnabled` UserDefaults key). There is no automatic migration: the iCloud KV store is the source of truth, and `FavoriteSyncReconciler` handles differences from the local list.
 
 ## Development Notes
